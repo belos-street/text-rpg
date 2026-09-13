@@ -13,6 +13,7 @@ import type {
   InventoryItem,
   MemoryItem,
   AffectionStage,
+  CharacterProfile,
   Message
 } from '@/types'
 import { getAffectionStageLabel } from '@/lib/affection'
@@ -20,6 +21,13 @@ import { cn } from '@/lib/utils'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Badge } from '@/components/ui/badge'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle
+} from '@/components/ui/dialog'
+import { CharacterAvatar } from './character-avatar'
 
 interface SidebarProps {
   relations: Relation[]
@@ -31,6 +39,10 @@ interface SidebarProps {
   onClose?: () => void
   onGift?: (itemId: string, characterId: string) => void
   affectionStages?: AffectionStage[]
+  /** config.characters：角色简介（关系卡弹窗展示） */
+  characters?: Record<string, CharacterProfile>
+  /** config.characterEmoji：头像缺失时的回退图标 */
+  characterEmoji?: Record<string, string>
   selectedDay: number
   currentDay: number
   onDayChange: (day: number) => void
@@ -47,6 +59,8 @@ export function Sidebar({
   onClose,
   onGift,
   affectionStages = [],
+  characters,
+  characterEmoji,
   selectedDay,
   currentDay,
   onDayChange,
@@ -54,6 +68,12 @@ export function Sidebar({
 }: SidebarProps) {
   const [openChapters, setOpenChapters] = useState<Set<string>>(new Set())
   const [giftingItemId, setGiftingItemId] = useState<string | null>(null)
+  // 关系卡弹窗：存 characterId，渲染时实时取 relations（好感数值随回合更新）
+  const [profileId, setProfileId] = useState<string | null>(null)
+  const profile = relations.find((r) => r.characterId === profileId)
+  const profileIntro = profile
+    ? characters?.[profile.characterId]?.intro
+    : undefined
 
   const chapterTree = useMemo(() => {
     const chapterMap = new Map<string, Set<number>>()
@@ -159,35 +179,52 @@ export function Sidebar({
                   />
                 </div>
                 {relations.map((r) => (
-                  <div
+                  <button
                     key={r.characterId}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-sm font-medium text-zinc-200">
-                        {r.characterName}
-                      </span>
-                      <Badge className="text-[10px] h-4 px-1.5 bg-pink-500/10 text-pink-400 border-pink-500/20">
-                        {getAffectionStageLabel(r.affection, affectionStages)}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-1 rounded-full bg-zinc-800 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-pink-500 transition-all duration-500"
-                          style={{ width: `${r.affection}%` }}
-                        />
+                    type="button"
+                    onClick={() => setProfileId(r.characterId)}
+                    className="w-full text-left rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5 cursor-pointer hover:border-zinc-600 hover:bg-zinc-900 transition-colors">
+                    <div className="flex items-start gap-2.5">
+                      <CharacterAvatar
+                        characterId={r.characterId}
+                        characterName={r.characterName}
+                        fallbackEmoji={characterEmoji?.[r.characterName]}
+                        className="size-10 text-base"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-sm font-medium text-zinc-200">
+                            {r.characterName}
+                          </span>
+                          <Badge className="text-[10px] h-4 px-1.5 bg-pink-500/10 text-pink-400 border-pink-500/20">
+                            {getAffectionStageLabel(
+                              r.affection,
+                              affectionStages
+                            )}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1 rounded-full bg-zinc-800 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-pink-500 transition-all duration-500"
+                              style={{ width: `${r.affection}%` }}
+                            />
+                          </div>
+                          <span className="text-xs text-zinc-500 tabular-nums w-8 text-right">
+                            {r.affection}
+                          </span>
+                        </div>
                       </div>
-                      <span className="text-xs text-zinc-500 tabular-nums w-8 text-right">
-                        {r.affection}
-                      </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="items" className="flex-1 px-3 mt-2 overflow-hidden">
+          <TabsContent
+            value="items"
+            className="flex-1 px-3 mt-2 overflow-hidden">
             <ScrollArea className="h-full">
               {inventory.length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-8">
@@ -252,7 +289,9 @@ export function Sidebar({
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="chapters" className="flex-1 px-3 mt-2 overflow-hidden">
+          <TabsContent
+            value="chapters"
+            className="flex-1 px-3 mt-2 overflow-hidden">
             <ScrollArea className="h-full">
               {chapterTree.length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-8">
@@ -383,6 +422,39 @@ export function Sidebar({
             </ScrollArea>
           </TabsContent>
         </Tabs>
+
+        <Dialog
+          open={profileId !== null}
+          onOpenChange={(open) => {
+            if (!open) setProfileId(null)
+          }}>
+          <DialogContent className="max-w-xs">
+            {profile && (
+              <div className="flex flex-col items-center gap-3 text-center pt-2">
+                <CharacterAvatar
+                  characterId={profile.characterId}
+                  characterName={profile.characterName}
+                  fallbackEmoji={characterEmoji?.[profile.characterName]}
+                  className="size-16 text-2xl"
+                />
+                <div className="space-y-1">
+                  <DialogTitle className="text-base">
+                    {profile.characterName}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-pink-400">
+                    {getAffectionStageLabel(profile.affection, affectionStages)}{' '}
+                    · 好感 {profile.affection}
+                  </DialogDescription>
+                </div>
+                {profileIntro && (
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {profileIntro}
+                  </p>
+                )}
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     </>
   )

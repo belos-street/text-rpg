@@ -103,6 +103,11 @@ export interface Relation {
   events: string[]
 }
 
+/** config.json characters 字段：面向 UI 的角色元数据（与女主 md 分工） */
+export interface CharacterProfile {
+  intro?: string
+}
+
 export interface AffectionStage {
   max: number
   label: string

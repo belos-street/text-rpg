@@ -3,17 +3,40 @@
 import { memo, useCallback, useEffect, useRef, useMemo, useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { NarrativeText } from './narrative-text'
-import type { Message } from '@/types'
+import { CharacterAvatar } from './character-avatar'
+import type { Message, Relation } from '@/types'
 
 interface ChatPanelProps {
   messages: Message[]
   isStreaming: boolean
   currentStreamContent: string
   characterEmoji?: Record<string, string>
+  /** 存档中的关系列表：提供角色名 → 头像 ID 的提及检测映射 */
+  relations?: Relation[]
   emptyTitle?: string
   emptySubtitle?: string
   selectedDay: number
   currentDay: number
+}
+
+/** 聊天头像最多并排显示的提及角色数 */
+const MAX_MENTIONED = 3
+
+type NameIdPair = { id: string; name: string }
+
+/** 检测内容中提及的角色（按 relations 顺序，取前 MAX_MENTIONED 个） */
+function detectMentioned(
+  content: string,
+  avatarMap: Map<string, string>
+): NameIdPair[] {
+  const mentioned: NameIdPair[] = []
+  for (const [name, id] of avatarMap) {
+    if (content.includes(name)) {
+      mentioned.push({ id, name })
+      if (mentioned.length >= MAX_MENTIONED) break
+    }
+  }
+  return mentioned
 }
 
 // Q4 前端性能：消息行 memo 化——流式期间 currentStreamContent 每 chunk 变化
@@ -23,19 +46,30 @@ interface MessageRowProps {
   globalIdx: number
   delay: number
   characterEmoji?: Record<string, string>
+  avatarMap: Map<string, string>
 }
 
 const MessageRow = memo(function MessageRow({
   msg,
   globalIdx,
   delay,
-  characterEmoji
+  characterEmoji,
+  avatarMap
 }: MessageRowProps) {
+  const mentioned = useMemo(
+    () =>
+      msg.role === 'assistant' ? detectMentioned(msg.content, avatarMap) : [],
+    [msg.role, msg.content, avatarMap]
+  )
+
   return (
     <div
       data-msg-index={globalIdx}
       className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-message-enter transition-shadow duration-300`}
       style={{ animationDelay: `${Math.min(delay, 0.3)}s` }}>
+      {msg.role === 'assistant' && (
+        <AvatarRail mentioned={mentioned} characterEmoji={characterEmoji} />
+      )}
       <div
         className={`max-w-[85%] rounded-2xl px-4 py-3 ${
           msg.role === 'user'
@@ -57,6 +91,36 @@ const MessageRow = memo(function MessageRow({
   )
 })
 
+/** assistant 消息左侧头像列：提及角色头像并排，无提及回退叙事者 🌙 */
+function AvatarRail({
+  mentioned,
+  characterEmoji
+}: {
+  mentioned: NameIdPair[]
+  characterEmoji?: Record<string, string>
+}) {
+  if (mentioned.length === 0) {
+    return (
+      <div className="size-7 shrink-0 mt-1 rounded-full bg-zinc-800/80 border border-zinc-700/50 flex items-center justify-center text-xs leading-none">
+        🌙
+      </div>
+    )
+  }
+  return (
+    <div className="flex -space-x-1.5 shrink-0 mt-1">
+      {mentioned.map(({ id, name }) => (
+        <CharacterAvatar
+          key={id}
+          characterId={id}
+          characterName={name}
+          fallbackEmoji={characterEmoji?.[name]}
+          className="size-7 text-xs ring-1 ring-zinc-900"
+        />
+      ))}
+    </div>
+  )
+}
+
 // 单日内的消息分页上限：超出时只渲染最新一页，"加载更早"按钮按页展开
 const MESSAGE_PAGE_SIZE = 50
 
@@ -65,6 +129,7 @@ export function ChatPanel({
   isStreaming,
   currentStreamContent,
   characterEmoji,
+  relations,
   emptyTitle,
   emptySubtitle,
   selectedDay,
@@ -73,6 +138,16 @@ export function ChatPanel({
   const scrollRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const [dayMessageLimit, setDayMessageLimit] = useState(MESSAGE_PAGE_SIZE)
+
+  const avatarMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const r of relations ?? []) map.set(r.characterName, r.characterId)
+    return map
+  }, [relations])
+  const streamingMentioned = useMemo(
+    () => detectMentioned(currentStreamContent, avatarMap),
+    [currentStreamContent, avatarMap]
+  )
 
   const scrollToBottom = useCallback(() => {
     if (viewportRef.current) {
@@ -160,6 +235,7 @@ export function ChatPanel({
                 globalIdx={globalIdx}
                 delay={j * 0.04}
                 characterEmoji={characterEmoji}
+                avatarMap={avatarMap}
               />
             )
           })}
@@ -168,6 +244,10 @@ export function ChatPanel({
             currentStreamContent &&
             selectedDay === currentDay && (
               <div className="flex justify-start">
+                <AvatarRail
+                  mentioned={streamingMentioned}
+                  characterEmoji={characterEmoji}
+                />
                 <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-zinc-700/50 bg-zinc-800/50 px-4 py-3 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3)]">
                   <span className="whitespace-pre-wrap text-sm leading-relaxed">
                     <NarrativeText

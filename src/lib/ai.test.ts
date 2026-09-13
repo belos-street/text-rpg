@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'bun:test'
 import { getGameUpdateJsonSchema } from './ai'
 import { gameUpdateSchema } from './schema'
+import { loadStoryConfig } from './game-data'
 
 /**
  * 防漂移测试：结构化输出使用的手写 JSON Schema（ai.ts）与
@@ -39,6 +40,8 @@ describe('JSON Schema 与 zod schema 防漂移', () => {
         { properties: Record<string, unknown> }
       >
     ).affectionChanges
-    expect(Object.keys(affection.properties).length).toBeGreaterThanOrEqual(19)
+    // 白名单大小跟随 config.initialRelations（角色增删时同步变化）
+    const relationCount = loadStoryConfig().initialRelations.length
+    expect(Object.keys(affection.properties).length).toBe(relationCount)
   })
 })

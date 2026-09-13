@@ -11,6 +11,7 @@ export async function GET() {
     emptyChatTitle: config.emptyChatTitle,
     emptyChatSubtitle: config.emptyChatSubtitle,
     characterEmoji: config.characterEmoji,
+    characters: config.characters ?? {},
     affectionStages: config.affectionStages.map((s) => ({
       max: s.max,
       label: s.label

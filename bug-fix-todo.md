@@ -24,6 +24,7 @@
 | 本批提交 | #18 关账（会话查询侧 LIMIT 封顶）+ M3 真 LLM 摘要（summarySeq 节流、异步不阻塞）+ D4 调试面板最小版（?debug=1）；58 测试全绿。CI workflow 按用户决策不做 |
 | `c947116` | RAG 阶段 2：FTS5 全文索引 + 中文 bigram 分词，top-3 早期剧情注入【相关回忆】块 |
 | `06a8fc4` / `684c941` | #22 格式化工具链（oxfmt，单独"仅格式化"提交）+ 组件文件名统一 kebab-case（单独重命名提交）；64 测试全绿 |
+| 本批提交 | 角色头像与简介：`/api/avatars/[id]`（characterId 白名单防穿越）+ 聊天按提及角色显示头像（≤3 个，回退 🌙）+ 关系卡头像与点击弹简介 Dialog + 修复背包/章节页签溢出无滚动条；设计文档见 [docs/specs](./docs/specs/2026-09-13-character-avatars-design.md)；67 测试全绿 + 浏览器实测 |
 
 ---
 

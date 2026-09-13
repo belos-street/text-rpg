@@ -31,7 +31,8 @@ import type {
   MemoryItem,
   SaveMeta,
   SaveData,
-  AffectionStage
+  AffectionStage,
+  CharacterProfile
 } from '@/types'
 
 const DEFAULT_PLAYER_STATE: PlayerState = {
@@ -79,6 +80,9 @@ export default function GamePage() {
     {}
   )
   const [affectionStages, setAffectionStages] = useState<AffectionStage[]>([])
+  const [characters, setCharacters] = useState<
+    Record<string, CharacterProfile>
+  >({})
   const [affectionToast, setAffectionToast] = useState<string | null>(null)
   const [endingCount, setEndingCount] = useState<number | null>(null)
   // D4 调试面板：仅当 URL 带 ?debug=1 时启用
@@ -252,6 +256,7 @@ export default function GamePage() {
       .then((cfg) => {
         setCharacterEmoji(cfg.characterEmoji || {})
         setAffectionStages(cfg.affectionStages || [])
+        setCharacters(cfg.characters || {})
         setStoryConfig({
           title: cfg.title || '未命名故事',
           subtitle: cfg.subtitle || '',
@@ -659,6 +664,7 @@ export default function GamePage() {
                 isStreaming={isStreaming}
                 currentStreamContent={currentStreamContent}
                 characterEmoji={characterEmoji}
+                relations={relations}
                 emptyTitle={storyConfig.emptyChatTitle}
                 emptySubtitle={storyConfig.emptyChatSubtitle}
                 selectedDay={selectedDay}
@@ -707,6 +713,8 @@ export default function GamePage() {
           harmony={harmony}
           open={showSidebar}
           onClose={() => setShowSidebar(false)}
+          characters={characters}
+          characterEmoji={characterEmoji}
           onGift={async (itemId, characterId) => {
             if (!saveId) return
             try {

@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { AffectionStage } from '@/types'
+import type { AffectionStage, CharacterProfile } from '@/types'
 
 export interface StoryConfig {
   title: string
@@ -26,6 +26,8 @@ export interface StoryConfig {
   initialMemory: { type: string; content: string; importance: number }
   initialSummary: string
   characterEmoji: Record<string, string>
+  /** 角色元数据（可选）：characterId → 简介，供关系卡弹窗展示 */
+  characters?: Record<string, CharacterProfile>
   affectionStages: AffectionStage[]
   initialRelations: {
     characterId: string
