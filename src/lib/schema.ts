@@ -53,6 +53,12 @@ export const gameUpdateSchema = z.object({
     .optional()
     .catch(undefined),
   harmonyChange: z.coerce.number().optional().catch(undefined),
+  /** 头像精确匹配：本回合实际出场/被提及的角色 ID（路由层按白名单二次过滤） */
+  presentCharacters: z
+    .array(z.coerce.string())
+    .max(4)
+    .optional()
+    .catch(undefined),
   newMemory: z
     .object({
       type: memoryTypeSchema,

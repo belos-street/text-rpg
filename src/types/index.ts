@@ -51,6 +51,8 @@ export interface GameUpdate {
   affectionReason?: string
   flagsChanges?: Record<string, number | boolean | string>
   harmonyChange?: number
+  /** 本回合叙述中实际出场/被提及的角色 ID（头像精确匹配用，路由层按白名单过滤） */
+  presentCharacters?: string[]
   newMemory?: GameEvent
   newItems?: { id: string; name: string }[]
   scene?: SceneInfo
@@ -62,6 +64,8 @@ export interface Message {
   content: string
   day?: number
   chapter?: string
+  /** 本回合叙述中实际出场/被提及的角色 ID（LLM 结构化输出声明，用于头像精确匹配） */
+  presentCharacters?: string[]
 }
 
 export interface SaveMeta {

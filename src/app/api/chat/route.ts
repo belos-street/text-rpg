@@ -251,6 +251,16 @@ export async function POST(req: NextRequest) {
             if (parsed.harmonyChange !== undefined) {
               payload.harmonyChange = parsed.harmonyChange
             }
+            if (parsed.presentCharacters) {
+              // 头像精确匹配：只保留白名单内的角色 ID（防编造 ID），最多 4 个
+              const validIds = new Set(save.relations.map((r) => r.characterId))
+              const ids = parsed.presentCharacters
+                .filter((id) => validIds.has(id))
+                .slice(0, 4)
+              if (ids.length > 0) {
+                payload.presentCharacters = ids
+              }
+            }
             if (parsed.newItems) {
               payload.newItems = parsed.newItems
             }

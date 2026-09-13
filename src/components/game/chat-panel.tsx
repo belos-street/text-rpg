@@ -47,6 +47,7 @@ interface MessageRowProps {
   delay: number
   characterEmoji?: Record<string, string>
   avatarMap: Map<string, string>
+  relationById: Map<string, Relation>
 }
 
 const MessageRow = memo(function MessageRow({
@@ -54,18 +55,27 @@ const MessageRow = memo(function MessageRow({
   globalIdx,
   delay,
   characterEmoji,
-  avatarMap
+  avatarMap,
+  relationById
 }: MessageRowProps) {
-  const mentioned = useMemo(
-    () =>
-      msg.role === 'assistant' ? detectMentioned(msg.content, avatarMap) : [],
-    [msg.role, msg.content, avatarMap]
-  )
+  const mentioned = useMemo(() => {
+    if (msg.role !== 'assistant') return []
+    // 优先用 LLM 声明的在场角色（避免"身影"误命中"影"这类子串误匹配），
+    // 旧消息无声明字段时回退子串检测
+    if (msg.presentCharacters && msg.presentCharacters.length > 0) {
+      const pairs = msg.presentCharacters
+        .map((id) => relationById.get(id))
+        .filter((r): r is Relation => r !== undefined)
+        .map((r) => ({ id: r.characterId, name: r.characterName }))
+      if (pairs.length > 0) return pairs.slice(0, MAX_MENTIONED)
+    }
+    return detectMentioned(msg.content, avatarMap)
+  }, [msg.role, msg.content, msg.presentCharacters, avatarMap, relationById])
 
   return (
     <div
       data-msg-index={globalIdx}
-      className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-message-enter transition-shadow duration-300`}
+      className={`flex ${msg.role === 'user' ? 'justify-end' : 'flex-col items-start gap-1'} animate-message-enter transition-shadow duration-300`}
       style={{ animationDelay: `${Math.min(delay, 0.3)}s` }}>
       {msg.role === 'assistant' && (
         <AvatarRail mentioned={mentioned} characterEmoji={characterEmoji} />
@@ -101,13 +111,13 @@ function AvatarRail({
 }) {
   if (mentioned.length === 0) {
     return (
-      <div className="size-7 shrink-0 mt-1 rounded-full bg-zinc-800/80 border border-zinc-700/50 flex items-center justify-center text-xs leading-none">
+      <div className="size-7 shrink-0 rounded-full bg-zinc-800/80 border border-zinc-700/50 flex items-center justify-center text-xs leading-none">
         🌙
       </div>
     )
   }
   return (
-    <div className="flex -space-x-1.5 shrink-0 mt-1">
+    <div className="flex -space-x-1.5 shrink-0">
       {mentioned.map(({ id, name }) => (
         <CharacterAvatar
           key={id}
@@ -144,6 +154,10 @@ export function ChatPanel({
     for (const r of relations ?? []) map.set(r.characterName, r.characterId)
     return map
   }, [relations])
+  const relationById = useMemo(
+    () => new Map((relations ?? []).map((r) => [r.characterId, r])),
+    [relations]
+  )
   const streamingMentioned = useMemo(
     () => detectMentioned(currentStreamContent, avatarMap),
     [currentStreamContent, avatarMap]
@@ -236,6 +250,7 @@ export function ChatPanel({
                 delay={j * 0.04}
                 characterEmoji={characterEmoji}
                 avatarMap={avatarMap}
+                relationById={relationById}
               />
             )
           })}
@@ -243,7 +258,7 @@ export function ChatPanel({
           {isStreaming &&
             currentStreamContent &&
             selectedDay === currentDay && (
-              <div className="flex justify-start">
+              <div className="flex flex-col items-start gap-1">
                 <AvatarRail
                   mentioned={streamingMentioned}
                   characterEmoji={characterEmoji}

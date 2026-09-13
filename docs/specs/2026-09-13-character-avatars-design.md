@@ -16,6 +16,8 @@
 | 聊天头像策略 | 按提及角色展示：消息内容含角色名即显示其头像，最多 3 个并排；无角色名回退 🌙 叙事者图标 |
 | 简介数据源 | `config.json` 新增可选 `characters` 字段（characterId → `{ intro }` 短简介）；女主 md 继续专供 LLM |
 | 头像缺失回退 | `<img onError>` 逐级回退：头像 → characterEmoji → 🌙（聊天）/ emoji（关系卡） |
+| 聊天头像匹配（增补 2026-09-14） | 优先 LLM 结构化输出声明 `presentCharacters`（角色 ID 枚举白名单，路由层二次过滤，≤4 个）；旧消息无声明时回退子串检测。起因：子串匹配把"身影"误命中"影" |
+| 聊天头像布局（增补 2026-09-14） | 头像组移到气泡上方（`flex-col items-start`），不再占横向空间挤压文本 |
 
 ## 实现
 
@@ -24,7 +26,7 @@
 - **config 透传**：`/api/config` 增加 `characters` 字段
 - **chat-panel**：assistant 消息行左侧头像列（`size-7` 圆角，多头像 `-space-x-1`），流式消息同样检测；名字→ID 映射由 `relations` 在 ChatPanel 层 useMemo 一次
 - **sidebar 关系卡**：左侧 40px 头像 + 点击卡片开 Dialog（大头像 / 名字 / 好感阶段 / intro）；未配置 intro 不显示简介段
-- **滚动 bug 根因**：Radix `Tabs.Root` 不渲染 DOM，`<Tabs>` 上的 className 是死属性；`TabsContent` 作为 flex 列直接子项，缺 `overflow-hidden` 时 `min-height:auto` 使内容撑高容器而非触发 ScrollArea——items/chapters 补 `overflow-hidden`
+- **滚动 bug 根因（2026-09-14 修正）**：Radix `Tabs.Root` **渲染真实 DOM**；滚动被架空的真正原因是 `<Tabs>` 根 div 自身作为 flex 子项缺省 `min-height:auto`，被长列表撑到内容高（1372px > 容器 803px），panel 与 viewport 跟随全高展开 → `scrollHeight === clientHeight` 无滚动量。修复：`<Tabs>` 加 `min-h-0`（panel 层的 `overflow-hidden` 有必要但不充分）
 
 ## 角色 18 人名单（alia 已删）
 

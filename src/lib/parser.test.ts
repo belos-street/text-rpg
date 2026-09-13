@@ -82,6 +82,29 @@ describe('parseGameUpdate', () => {
     expect(parseGameUpdate(partial)).toBeNull()
   })
 
+  test('presentCharacters 透传（路由层负责白名单过滤）', () => {
+    const json = JSON.stringify({
+      type: 'game_update',
+      narration: '她抬起头。',
+      choices: [{ id: 'A', text: '点头' }],
+      presentCharacters: ['lia', 'not-a-real-id']
+    })
+    expect(parseGameUpdate(json)?.presentCharacters).toEqual([
+      'lia',
+      'not-a-real-id'
+    ])
+  })
+
+  test('presentCharacters 超过 4 个时整字段剔除（回退子串检测）', () => {
+    const json = JSON.stringify({
+      type: 'game_update',
+      narration: '众人围坐。',
+      choices: [{ id: 'A', text: '点头' }],
+      presentCharacters: ['a', 'b', 'c', 'd', 'e']
+    })
+    expect(parseGameUpdate(json)?.presentCharacters).toBeUndefined()
+  })
+
   test('完全无 JSON 返回 null', () => {
     expect(parseGameUpdate('这是一段没有格式化输出的文字。')).toBeNull()
   })

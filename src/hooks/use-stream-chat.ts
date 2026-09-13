@@ -73,6 +73,8 @@ export function useStreamChat(callbacks: StreamChatCallbacks) {
         let lastNarration = ''
         let buffer = ''
         let hasReceivedContent = false
+        // LLM 声明的本回合在场角色（头像精确匹配用）
+        let presentCharacters: string[] | undefined
 
         while (true) {
           const { done, value } = await reader.read()
@@ -127,6 +129,10 @@ export function useStreamChat(callbacks: StreamChatCallbacks) {
                 callbacks.onChoices(payload.choices)
               }
 
+              if (payload.presentCharacters) {
+                presentCharacters = payload.presentCharacters
+              }
+
               if (payload.newMemory) {
                 callbacks.onNewMemory(payload.newMemory)
               }
@@ -160,7 +166,11 @@ export function useStreamChat(callbacks: StreamChatCallbacks) {
 
         if (fullContent) {
           const displayContent = lastNarration || extractNarration(fullContent)
-          callbacks.onMessage({ role: 'assistant', content: displayContent })
+          callbacks.onMessage({
+            role: 'assistant',
+            content: displayContent,
+            presentCharacters
+          })
         }
       } catch (err) {
         if (err instanceof Error && err.name !== 'AbortError') {

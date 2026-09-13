@@ -11,7 +11,12 @@ import { Sidebar } from '@/components/game/sidebar'
 import { TitleScreen } from '@/components/game/title-screen'
 import { DeleteConfirmDialog } from '@/components/game/delete-confirm-dialog'
 import { useStreamChat } from '@/hooks/use-stream-chat'
-import { extractNarration, extractChoices } from '@/lib/parser'
+import {
+  extractNarration,
+  extractChoices,
+  parseGameUpdate,
+  narrationPreview
+} from '@/lib/parser'
 import { getAffectionStage } from '@/lib/affection'
 import { generateId } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -353,13 +358,27 @@ export default function GamePage() {
     const saveChapter = data.save.chapter || ''
     const displayHistory = data.history
       .filter((m: Message) => m.role !== 'system')
-      .map((m: Message) => ({
-        ...m,
-        content:
-          m.role === 'assistant' ? extractNarration(m.content) : m.content,
-        day: m.day ?? saveDay,
-        chapter: m.chapter ?? saveChapter
-      }))
+      .map((m: Message) => {
+        if (m.role !== 'assistant') {
+          return {
+            ...m,
+            day: m.day ?? saveDay,
+            chapter: m.chapter ?? saveChapter
+          }
+        }
+        // assistant 原始 JSON 行：提取叙述 + presentCharacters（头像精确匹配）
+        const parsed = parseGameUpdate(m.content)
+        return {
+          ...m,
+          content:
+            parsed && parsed.narration !== ''
+              ? parsed.narration
+              : narrationPreview(m.content),
+          presentCharacters: parsed?.presentCharacters,
+          day: m.day ?? saveDay,
+          chapter: m.chapter ?? saveChapter
+        }
+      })
     setMessages(displayHistory)
     setMemories((prev) =>
       prev.map((mem) => {

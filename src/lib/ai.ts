@@ -161,6 +161,12 @@ export function getGameUpdateJsonSchema(): Record<string, unknown> {
         additionalProperties: false
       },
       harmonyChange: { type: 'integer' },
+      // 头像精确匹配：叙述中出场/被提及的角色，只能输出配置中的角色 ID
+      presentCharacters: {
+        type: 'array',
+        items: { type: 'string', enum: Object.keys(affectionProperties) },
+        maxItems: 4
+      },
       newMemory: {
         type: 'object',
         properties: {

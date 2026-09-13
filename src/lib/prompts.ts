@@ -138,6 +138,7 @@ ${flagsLines || '-（本故事未定义）'}
     "标记ID": true（key 使用【可用剧情标记】中的 ID，只设置本次发生变化的标记，无则省略整个字段）
   },
   "harmonyChange": 后宫和睦度变化值（-5到5之间的整数）,
+  "presentCharacters": ["本回合叙述中实际出场或被对话提及的角色ID（使用【角色关系】中的ID，如 lia；最多4个；按出场顺序；无则省略此字段）"],
   "newMemory": {
     "type": "event|decision|item|relationship",
     "content": "重要记忆的简短描述",
