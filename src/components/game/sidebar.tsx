@@ -187,7 +187,7 @@ export function Sidebar({
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="items" className="flex-1 px-3 mt-2">
+          <TabsContent value="items" className="flex-1 px-3 mt-2 overflow-hidden">
             <ScrollArea className="h-full">
               {inventory.length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-8">
@@ -252,7 +252,7 @@ export function Sidebar({
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="chapters" className="flex-1 px-3 mt-2">
+          <TabsContent value="chapters" className="flex-1 px-3 mt-2 overflow-hidden">
             <ScrollArea className="h-full">
               {chapterTree.length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-8">
