@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { AffectionStage, CharacterProfile } from '@/types'
+import type { AffectionStage, CharacterProfile, HeroineProfile } from '@/types'
 
 export interface StoryConfig {
   title: string
@@ -122,6 +122,62 @@ export function loadHeroinesByIds(includeIds?: string[]): string {
     if (filtered.length > 0) selected = filtered
   }
   return selected.map((f) => readMdFile(f)).join('\n\n---\n\n')
+}
+
+/**
+ * 解析单个女主档案 md（关系卡弹窗展示用）：标题 + 基础信息/性格关键词/背景故事三节。
+ * characterId → 文件映射沿用 loadHeroinesByIds 的契约：文件名排序序号与 initialRelations 顺序一一对应。
+ * 非白名单角色或文件缺失返回 null。
+ */
+export function loadHeroineProfile(characterId: string): HeroineProfile | null {
+  const config = loadStoryConfig()
+  const relation = config.initialRelations.find(
+    (r) => r.characterId === characterId
+  )
+  if (!relation) return null
+
+  const ids = config.initialRelations.map((r) => r.characterId)
+  const files = listMdFiles(
+    path.join(GAME_DATA_DIR, '03_角色人物档案', 'heroines')
+  ).sort()
+  const file = files[ids.indexOf(characterId)]
+  if (!file) return null
+
+  const content = readMdFile(file)
+  if (!content) return null
+
+  // 按 ## 标题切节
+  const sections = new Map<string, string[]>()
+  let current = ''
+  let title = relation.characterName
+  for (const line of content.split('\n')) {
+    const h1 = line.match(/^#\s+(.+)/)
+    if (h1 && title === relation.characterName) {
+      title = h1[1].trim()
+      continue
+    }
+    const h2 = line.match(/^##\s+(.+)/)
+    if (h2) {
+      current = h2[1].trim()
+      sections.set(current, [])
+    } else if (current) {
+      sections.get(current)!.push(line)
+    }
+  }
+
+  const body = (name: string) => (sections.get(name) ?? []).join('\n').trim()
+  const basics = (sections.get('基础信息') ?? [])
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  return {
+    characterId,
+    characterName: relation.characterName,
+    title,
+    basics,
+    personality: body('性格关键词'),
+    background: body('背景故事')
+  }
 }
 
 /** 从存档章节字符串提取章节标识（序章/第N章/终章） */

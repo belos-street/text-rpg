@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Heart,
   Package,
@@ -14,6 +14,7 @@ import type {
   MemoryItem,
   AffectionStage,
   CharacterProfile,
+  HeroineProfile,
   Message
 } from '@/types'
 import { getAffectionStageLabel } from '@/lib/affection'
@@ -28,6 +29,14 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { CharacterAvatar } from './character-avatar'
+
+/** 基础信息行解析：- **年龄**：15 岁 → { label: 年龄, value: 15 岁 } */
+function parseBasicLine(line: string): { label: string; value: string } {
+  const clean = line.replace(/^-\s*/, '')
+  const m = clean.match(/^\*\*(.+?)\*\*[：:]\s*(.*)$/)
+  if (m) return { label: m[1], value: m[2] }
+  return { label: '', value: clean.replace(/\*\*/g, '') }
+}
 
 interface SidebarProps {
   relations: Relation[]
@@ -70,10 +79,33 @@ export function Sidebar({
   const [giftingItemId, setGiftingItemId] = useState<string | null>(null)
   // 关系卡弹窗：存 characterId，渲染时实时取 relations（好感数值随回合更新）
   const [profileId, setProfileId] = useState<string | null>(null)
+  const [profileDetail, setProfileDetail] = useState<HeroineProfile | null>(
+    null
+  )
+  const [profileError, setProfileError] = useState(false)
   const profile = relations.find((r) => r.characterId === profileId)
   const profileIntro = profile
     ? characters?.[profile.characterId]?.intro
     : undefined
+
+  // 打开弹窗时拉取女主档案（基础信息/性格/背景故事）；重置在点击处理器完成
+  useEffect(() => {
+    if (!profileId) return
+    let cancelled = false
+    fetch(`/api/characters/${profileId}`)
+      .then((r) =>
+        r.ok ? (r.json() as Promise<HeroineProfile>) : Promise.reject(r.status)
+      )
+      .then((data) => {
+        if (!cancelled) setProfileDetail(data)
+      })
+      .catch(() => {
+        if (!cancelled) setProfileError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [profileId])
 
   const chapterTree = useMemo(() => {
     const chapterMap = new Map<string, Set<number>>()
@@ -183,7 +215,12 @@ export function Sidebar({
                   <button
                     key={r.characterId}
                     type="button"
-                    onClick={() => setProfileId(r.characterId)}
+                    onClick={() => {
+                      // 打开即重置上次档案数据，避免闪现旧角色内容
+                      setProfileDetail(null)
+                      setProfileError(false)
+                      setProfileId(r.characterId)
+                    }}
                     className="w-full text-left rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5 cursor-pointer hover:border-zinc-600 hover:bg-zinc-900 transition-colors">
                     <div className="flex items-start gap-2.5">
                       <CharacterAvatar
@@ -429,9 +466,9 @@ export function Sidebar({
           onOpenChange={(open) => {
             if (!open) setProfileId(null)
           }}>
-          <DialogContent className="max-w-xs">
+          <DialogContent className="max-w-sm">
             {profile && (
-              <div className="flex flex-col items-center gap-3 text-center pt-2">
+              <div className="flex flex-col items-center gap-2 text-center">
                 <CharacterAvatar
                   characterId={profile.characterId}
                   characterName={profile.characterName}
@@ -446,14 +483,75 @@ export function Sidebar({
                     {getAffectionStageLabel(profile.affection, affectionStages)}{' '}
                     · 好感 {profile.affection}
                   </DialogDescription>
+                  {profileIntro && (
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {profileIntro}
+                    </p>
+                  )}
                 </div>
-                {profileIntro && (
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    {profileIntro}
-                  </p>
-                )}
               </div>
             )}
+
+            <div className="border-t border-zinc-800/60 pt-3">
+              {profileError ? (
+                <p className="text-xs text-zinc-500 text-center py-2">
+                  资料加载失败
+                </p>
+              ) : !profileDetail ? (
+                <p className="text-xs text-zinc-500 text-center py-2">
+                  加载中……
+                </p>
+              ) : (
+                <div className="max-h-[50vh] overflow-y-auto pr-1 space-y-4 text-left">
+                  {profileDetail.basics.length > 0 && (
+                    <section>
+                      <h4 className="text-[10px] font-medium text-zinc-500 tracking-wider mb-1.5">
+                        基础信息
+                      </h4>
+                      <div className="space-y-1">
+                        {profileDetail.basics.map((line, i) => {
+                          const item = parseBasicLine(line)
+                          return item.label ? (
+                            <div key={i} className="flex gap-2 text-xs">
+                              <span className="text-zinc-500 shrink-0 w-16 text-right">
+                                {item.label}
+                              </span>
+                              <span className="text-zinc-300 flex-1">
+                                {item.value}
+                              </span>
+                            </div>
+                          ) : (
+                            <p key={i} className="text-xs text-zinc-300">
+                              {item.value}
+                            </p>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  )}
+                  {profileDetail.personality && (
+                    <section>
+                      <h4 className="text-[10px] font-medium text-zinc-500 tracking-wider mb-1.5">
+                        性格
+                      </h4>
+                      <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line">
+                        {profileDetail.personality.replace(/\*\*/g, '')}
+                      </p>
+                    </section>
+                  )}
+                  {profileDetail.background && (
+                    <section>
+                      <h4 className="text-[10px] font-medium text-zinc-500 tracking-wider mb-1.5">
+                        背景故事
+                      </h4>
+                      <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line">
+                        {profileDetail.background}
+                      </p>
+                    </section>
+                  )}
+                </div>
+              )}
+            </div>
           </DialogContent>
         </Dialog>
       </div>

@@ -112,6 +112,20 @@ export interface CharacterProfile {
   intro?: string
 }
 
+/** 女主档案 md 解析结果（GET /api/characters/[id] 返回，关系卡弹窗展示） */
+export interface HeroineProfile {
+  characterId: string
+  characterName: string
+  /** 档案首行标题，如「女主角 No.01 - 莉娅（光明神殿）」 */
+  title: string
+  /** 基础信息节的行（- **年龄**：15 岁 格式） */
+  basics: string[]
+  /** 性格关键词节正文 */
+  personality: string
+  /** 背景故事节正文 */
+  background: string
+}
+
 export interface AffectionStage {
   max: number
   label: string
