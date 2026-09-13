@@ -138,7 +138,8 @@ export function Sidebar({
           'fixed right-0 top-0 bottom-0 z-50 md:static md:z-0',
           open ? 'translate-x-0' : 'translate-x-full md:hidden'
         )}>
-        <Tabs defaultValue="relations" className="flex-1 flex flex-col">
+        {/* min-h-0：Tabs 是 flex 子项，缺省 min-height:auto 会被长列表撑高（内容溢出容器而非内部滚动） */}
+        <Tabs defaultValue="relations" className="flex-1 flex flex-col min-h-0">
           <TabsList className="mx-3 mt-3">
             <TabsTrigger value="relations" className="flex-1 gap-1">
               <Heart className="size-3.5" />
