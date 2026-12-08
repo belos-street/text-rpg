@@ -42,15 +42,23 @@ function applyStateChanges(
     next.day = Math.max(save.day, Math.floor(changes.day))
   }
   if (changes.location) next.location = changes.location
-  if (changes.chapter) {
-    // B8：章节枚举校验——不在配置列表中的章节变更直接忽略
-    const chapters = loadStoryConfig().chapters
-    if (
-      !chapters ||
-      chapters.length === 0 ||
-      chapters.includes(changes.chapter)
-    ) {
+  if (changes.chapter && changes.chapter !== save.chapter) {
+    // B8 章节枚举 + 顺序校验：只接受"当前章 → 下一章"，跳章/回退一律忽略并告警
+    const chapters = loadStoryConfig().chapters ?? []
+    if (chapters.length === 0) {
       next.chapter = changes.chapter
+    } else {
+      const currentIdx = chapters.indexOf(save.chapter)
+      const targetIdx = chapters.indexOf(changes.chapter)
+      // 当前章不在配置里（老存档/脏数据）时退回纯枚举校验，避免把存档锁死
+      const isSequential = currentIdx === -1 || targetIdx === currentIdx + 1
+      if (targetIdx !== -1 && isSequential) {
+        next.chapter = changes.chapter
+      } else {
+        console.warn(
+          `[game-update] 章节变更被忽略：${save.chapter} → ${changes.chapter}（只允许推进到下一章）`
+        )
+      }
     }
   }
   if (changes.time) next.time = changes.time
@@ -68,6 +76,16 @@ export function applyGameUpdate(
   }
 
   if (parsed.affectionChanges) {
+    // 非法 key（常见于模型用角色名而非 ID）静默丢弃会让好感度无声丢失，这里告警
+    const knownIds = new Set(save.relations.map((r) => r.characterId))
+    const unknownIds = Object.keys(parsed.affectionChanges).filter(
+      (id) => !knownIds.has(id)
+    )
+    if (unknownIds.length > 0) {
+      console.warn(
+        `[game-update] affectionChanges 含未知角色 ID（必须用【角色关系】里的 ID），已忽略: ${unknownIds.join(', ')}`
+      )
+    }
     update.relations = save.relations.map((r) => {
       const raw = parsed.affectionChanges![r.characterId] ?? 0
       const change = Math.max(
@@ -130,8 +148,21 @@ export function applyGameUpdate(
   }
 
   if (parsed.flagsChanges) {
-    // B5：剧情标记合并（LLM 只能输出配置声明的白名单 key——由结构化输出语法层保证）
-    update.flags = { ...(save.flags ?? {}), ...parsed.flagsChanges }
+    // B5：剧情标记合并——只接受 config.flags 声明过的 key（关闭结构化输出时语法层不再兜底）
+    const declared = loadStoryConfig().flags ?? {}
+    const entries = Object.entries(parsed.flagsChanges)
+    const unknownKeys = entries
+      .map(([key]) => key)
+      .filter((key) => !(key in declared))
+    if (unknownKeys.length > 0) {
+      console.warn(
+        `[game-update] flagsChanges 含未声明的标记，已忽略: ${unknownKeys.join(', ')}`
+      )
+    }
+    update.flags = {
+      ...(save.flags ?? {}),
+      ...Object.fromEntries(entries.filter(([key]) => key in declared))
+    }
   }
 
   const result: GameUpdateResult = { update }

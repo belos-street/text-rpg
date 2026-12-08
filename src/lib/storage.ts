@@ -4,7 +4,7 @@ import { extractNarration } from './parser'
 import { getDb } from './db'
 import type { SaveData, SaveMeta, Message } from '@/types'
 
-const MAX_MEMORIES = 20
+const MAX_MEMORIES = 60
 // generateId 产生 10 字节随机数的 hex（20 字符），在此收紧格式以防注入/穿越
 const SAVE_ID_PATTERN = /^[a-f0-9]{20}$/
 

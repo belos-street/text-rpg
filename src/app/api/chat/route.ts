@@ -125,7 +125,7 @@ export async function POST(req: NextRequest) {
   ) {
     // 检索词只用玩家输入与当前地点：角色名列表会把大量无关片段召回
     const recallQuery = [message, save.location].join(' ')
-    relatedMemories = searchMemories(save.id, recallQuery)
+    relatedMemories = searchMemories(save.id, recallQuery, { limit: 6 })
   }
 
   // C2 固定开场序章：新档且配置了 openingNarration 时零延迟返回，不调用 LLM

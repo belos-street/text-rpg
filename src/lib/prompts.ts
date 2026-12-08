@@ -5,15 +5,32 @@ import {
   loadStoryConfig
 } from './game-data'
 import { extractNarration } from './parser'
-import type { SaveData } from '@/types'
+import type { MemoryItem, SaveData } from '@/types'
+
+/** 注入提示词的记忆条数上限 */
+const MEMORY_PROMPT_LIMIT = 15
+/** 其中固定保留"最新"的名额，其余按重要度补齐 */
+const MEMORY_RECENT_SHARE = 8
+
+/**
+ * 记忆注入选择：最新的 8 条 + 重要度最高的 7 条（去重），共 15 条。
+ * 只按时间取会让"高重要度老记忆"永远进不了提示词；只按重要度会丢掉近期进展。
+ */
+function selectMemoriesForPrompt(memories: MemoryItem[]): MemoryItem[] {
+  const timeOf = (m: MemoryItem) => new Date(m.createdAt).getTime()
+  const byTime = [...memories].sort((a, b) => timeOf(b) - timeOf(a))
+  const recent = byTime.slice(0, MEMORY_RECENT_SHARE)
+  const recentIds = new Set(recent.map((m) => m.id))
+  const important = [...memories]
+    .filter((m) => !recentIds.has(m.id))
+    .sort((a, b) => b.importance - a.importance || timeOf(b) - timeOf(a))
+    .slice(0, MEMORY_PROMPT_LIMIT - recent.length)
+  // 输出仍按时间倒序，便于模型感知先后顺序
+  return [...recent, ...important].sort((a, b) => timeOf(b) - timeOf(a))
+}
 
 export function loadGameContext(save: SaveData): string {
-  const recentMemories = [...save.memories]
-    .sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    )
-    .slice(0, 15)
+  const recentMemories = selectMemoriesForPrompt(save.memories)
     .map(
       (m) =>
         `[${m.type === 'event' ? '事件' : m.type === 'decision' ? '抉择' : m.type === 'item' ? '道具' : '关系'}][重要度${m.importance}] ${m.content}`
@@ -33,6 +50,9 @@ export function loadGameContext(save: SaveData): string {
 
   const config = loadStoryConfig()
   const chapters = config.chapters ?? []
+  const currentChapterIdx = chapters.indexOf(save.chapter)
+  const nextChapter =
+    currentChapterIdx >= 0 ? chapters[currentChapterIdx + 1] : undefined
   const activeFlags = Object.entries(save.flags ?? {})
     .filter(([, v]) => v)
     .map(([k]) => k)
@@ -51,6 +71,11 @@ export function loadGameContext(save: SaveData): string {
     ...(chapters.length > 0
       ? [
           `【章节列表】${chapters.join('、')}（stateChanges.chapter 只能从列表中选择）`
+        ]
+      : []),
+    ...(nextChapter
+      ? [
+          `【下一章】${nextChapter}（仅在当前章完成条件全部达成后才可推进；引擎只接受"当前章 → 下一章"，跳章会被忽略）`
         ]
       : []),
     ...(activeFlags.length > 0
@@ -156,6 +181,8 @@ ${flagsLines || '-（本故事未定义）'}
 }
 
 记住：只输出纯JSON，不要markdown代码块，不要其他任何文字。
+
+newMemory 为必填字段：每回合必须记录一条本回合最值得记住的内容（重要事件、关键抉择、获得道具、关系变化）。没有重大事件时也要记录关键对话或状态变化；importance 按影响程度给 1-10（日常 1-3，重要 4-7，重大转折 8-10）。
 
 游戏叙事规则（叙事原则/数值判定/好感度原则/剧情与选项等）见上方注入的《全局游戏规则》，必须严格遵守。
 

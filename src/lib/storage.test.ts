@@ -187,18 +187,18 @@ describe('路径穿越防护（No.1）', () => {
   })
 })
 
-describe('updateSave 记忆裁剪（MAX_MEMORIES=20）', () => {
-  test('超过 20 条时按重要度保留', async () => {
+describe('updateSave 记忆裁剪（MAX_MEMORIES=60）', () => {
+  test('超过 60 条时按重要度保留', async () => {
     const created = storage.createSave(makeSaveData('placeholder'))
-    const memories = Array.from({ length: 30 }, (_, i) =>
+    const memories = Array.from({ length: 80 }, (_, i) =>
       makeMemory(`记忆${i}`, (i % 10) + 1)
     )
-    memories[29].importance = 10 // 确保 high 的重要性最大
+    memories[79].importance = 10 // 确保 high 的重要性最大
     memories[0].importance = 1
     const updated = await storage.updateSave(created.id, { memories })
-    expect(updated?.memories.length).toBe(20)
+    expect(updated?.memories.length).toBe(60)
     // 重要性 10 的记忆必须保留
-    expect(updated?.memories.some((m) => m.content === '记忆29')).toBe(true)
+    expect(updated?.memories.some((m) => m.content === '记忆79')).toBe(true)
     // 重要性 1 的最旧记忆应被裁掉
     expect(updated?.memories.some((m) => m.content === '记忆0')).toBe(false)
   })
