@@ -1,17 +1,14 @@
 import { useRef, useCallback } from 'react'
-import { extractNarration } from '@/lib/parser'
-import type { Choice, Message, MemoryItem, PlayerState } from '@/types'
+import { generateId } from '@/lib/utils'
+import type { Choice, Message, SaveData } from '@/types'
 
 interface StreamChatCallbacks {
   onStreamStart: () => void
   onStreamContent: (content: string) => void
   onChoices: (choices: Choice[]) => void
-  onNewMemory: (memory: Omit<MemoryItem, 'id' | 'createdAt'>) => void
-  onStateChanges: (changes: Partial<PlayerState>) => void
-  onAffectionChanges: (changes: Record<string, number>) => void
+  /** 回合结束后的权威存档快照（服务端已应用全部 clamp/增量规则） */
+  onSave: (save: SaveData) => void
   onAffectionReason: (reason: string) => void
-  onHarmonyChange: (change: number) => void
-  onNewItems: (items: { id: string; name: string }[]) => void
   onMessage: (msg: Message) => void
   onError: (msg: Message) => void
   onStreamEnd: () => void
@@ -42,6 +39,14 @@ export function useStreamChat(callbacks: StreamChatCallbacks) {
       const controller = new AbortController()
       abortRef.current = controller
 
+      // 流式累积的叙述（服务端只发增量）；done 事件的 narration 为权威值
+      let narration = ''
+      let hasReceivedContent = false
+      let presentCharacters: string[] | undefined
+      let finalNarration: string | null = null
+      let messageDay: number | undefined
+      let messageChapter: string | undefined
+
       try {
         // D4：URL 带 ?debug=1 时请求服务端附带诊断信息
         const debugEnabled =
@@ -69,12 +74,67 @@ export function useStreamChat(callbacks: StreamChatCallbacks) {
         if (!reader) throw new Error('无法读取响应流')
 
         const decoder = new TextDecoder()
-        let fullContent = ''
-        let lastNarration = ''
         let buffer = ''
-        let hasReceivedContent = false
-        // LLM 声明的本回合在场角色（头像精确匹配用）
-        let presentCharacters: string[] | undefined
+
+        const handlePayload = (payload: Record<string, unknown>) => {
+          if (payload.error) {
+            callbacks.onError({
+              role: 'assistant',
+              content: `[错误] ${payload.error}`
+            })
+            return
+          }
+
+          if (payload.persistError) {
+            callbacks.onError({
+              role: 'assistant',
+              content: `[系统] ${payload.persistError}`
+            })
+            return
+          }
+
+          if (payload.debug) {
+            callbacks.onDebug?.(payload.debug as Record<string, unknown>)
+            return
+          }
+
+          // done 事件里的 narration 是完整叙述（权威值），不能再追加到增量累积上
+          const isDone = payload.done === true
+
+          if (typeof payload.narration === 'string') {
+            if (isDone) {
+              finalNarration = payload.narration
+            } else {
+              narration = payload.narrationReset
+                ? payload.narration
+                : narration + payload.narration
+              if (!hasReceivedContent && narration !== '') {
+                hasReceivedContent = true
+                callbacks.onStreamContent('')
+              }
+              callbacks.onStreamContent(narration)
+            }
+          }
+
+          if (payload.choices) {
+            callbacks.onChoices(payload.choices as Choice[])
+          }
+
+          if (payload.presentCharacters) {
+            presentCharacters = payload.presentCharacters as string[]
+          }
+
+          if (payload.affectionReason) {
+            callbacks.onAffectionReason(payload.affectionReason as string)
+          }
+
+          if (payload.save) {
+            const snapshot = payload.save as SaveData
+            messageDay = snapshot.day
+            messageChapter = snapshot.chapter
+            callbacks.onSave(snapshot)
+          }
+        }
 
         while (true) {
           const { done, value } = await reader.read()
@@ -87,96 +147,43 @@ export function useStreamChat(callbacks: StreamChatCallbacks) {
           for (const line of lines) {
             if (!line.startsWith('data: ')) continue
             try {
-              const payload = JSON.parse(line.slice(6))
-
-              if (payload.error) {
-                fullContent = `[错误] ${payload.error}`
-                callbacks.onStreamContent(fullContent)
-                continue
-              }
-
-              if (payload.persistError) {
-                callbacks.onError({
-                  role: 'assistant',
-                  content: `[系统] ${payload.persistError}`
-                })
-                continue
-              }
-
-              if (payload.debug) {
-                callbacks.onDebug?.(payload.debug)
-                continue
-              }
-
-              // done 是终止标记，必须在处理完本事件其余字段之后再 break
-              // （固定开场序章会把 content 与 done 放在同一个事件里）
-
-              if (payload.content) {
-                if (!hasReceivedContent) {
-                  hasReceivedContent = true
-                  callbacks.onStreamContent('')
-                }
-                fullContent = payload.content
-                if (payload.narration) {
-                  lastNarration = payload.narration
-                  callbacks.onStreamContent(lastNarration)
-                } else {
-                  callbacks.onStreamContent(extractNarration(fullContent))
-                }
-              }
-
-              if (payload.choices) {
-                callbacks.onChoices(payload.choices)
-              }
-
-              if (payload.presentCharacters) {
-                presentCharacters = payload.presentCharacters
-              }
-
-              if (payload.newMemory) {
-                callbacks.onNewMemory(payload.newMemory)
-              }
-
-              if (payload.stateChanges) {
-                callbacks.onStateChanges(payload.stateChanges)
-              }
-
-              if (payload.affectionChanges) {
-                callbacks.onAffectionChanges(payload.affectionChanges)
-              }
-
-              if (payload.affectionReason) {
-                callbacks.onAffectionReason(payload.affectionReason)
-              }
-
-              if (payload.harmonyChange !== undefined) {
-                callbacks.onHarmonyChange(payload.harmonyChange)
-              }
-
-              if (payload.newItems) {
-                callbacks.onNewItems(payload.newItems)
-              }
-
-              if (payload.done) break
+              handlePayload(JSON.parse(line.slice(6)))
             } catch {
               // skip parse errors for partial lines
             }
           }
         }
 
-        if (fullContent) {
-          const displayContent = lastNarration || extractNarration(fullContent)
+        // 正常收尾：done 事件携带权威叙述；
+        // 玩家中断时退回已累积的内容（服务端同样会持久化这一段）
+        const content = finalNarration ?? narration
+        if (content) {
           callbacks.onMessage({
+            id: generateId(),
             role: 'assistant',
-            content: displayContent,
-            presentCharacters
+            content,
+            presentCharacters,
+            day: messageDay,
+            chapter: messageChapter
           })
         }
       } catch (err) {
-        if (err instanceof Error && err.name !== 'AbortError') {
+        if (err instanceof Error && err.name === 'AbortError') {
+          // 中断：保留已生成的内容，避免界面消失但刷新后又出现
+          if (narration) {
+            callbacks.onMessage({
+              id: generateId(),
+              role: 'assistant',
+              content: narration,
+              presentCharacters,
+              day: messageDay,
+              chapter: messageChapter
+            })
+          }
+        } else {
           callbacks.onError({
             role: 'assistant',
-            content: `[系统] ${err.message}`
+            content: `[系统] ${err instanceof Error ? err.message : '未知错误'}`
           })
         }
       } finally {

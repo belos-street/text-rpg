@@ -1,7 +1,6 @@
-import fs from 'fs'
-import path from 'path'
 import OpenAI from 'openai'
-import { loadStoryConfig } from './game-data'
+import { loadStoryConfig, storyConfigMtime } from './game-data'
+import { checkAiEnv } from './env'
 
 function getApiKey(): string {
   return process.env.AI_API_KEY || ''
@@ -9,6 +8,24 @@ function getApiKey(): string {
 
 function getModel(): string {
   return process.env.AI_MODEL || 'deepseek-chat'
+}
+
+function getTemperature(): number {
+  const value = Number(process.env.AI_TEMPERATURE)
+  return process.env.AI_TEMPERATURE && Number.isFinite(value) ? value : 0.9
+}
+
+function getMaxTokens(): number {
+  const value = Number(process.env.AI_MAX_TOKENS)
+  return process.env.AI_MAX_TOKENS && Number.isFinite(value) ? value : 4096
+}
+
+/** 本地端点扩展字段：按请求指定上下文窗口（游戏提示词约 1 万 token，默认窗口不够） */
+function getContextLength(): number | undefined {
+  const raw = process.env.AI_CONTEXT_LENGTH
+  if (!raw) return undefined
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 function getReasoningEffort():
@@ -76,13 +93,7 @@ let cachedSchemaFingerprint = -1
 
 // config.json 变更时自动重建 schema（无需重启开发服务器）
 function configSchemaFingerprint(): number {
-  try {
-    return fs.statSync(
-      path.join(process.cwd(), 'game-data', '00_故事配置', 'config.json')
-    ).mtimeMs
-  } catch {
-    return 0
-  }
+  return storyConfigMtime()
 }
 
 /**
@@ -200,18 +211,20 @@ export function getGameUpdateJsonSchema(): Record<string, unknown> {
 async function openStream(
   client: OpenAI,
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
-  options: { structured: boolean }
+  options: { structured: boolean; signal?: AbortSignal }
 ) {
   const model = getModel()
   const reasoningEffort = isLocalBaseUrl() ? getReasoningEffort() : undefined
+  const contextLength = getContextLength()
 
-  return client.chat.completions.create({
+  const params = {
     model,
     messages,
     stream: true as const,
-    temperature: 0.9,
-    max_tokens: 4096,
+    temperature: getTemperature(),
+    max_tokens: getMaxTokens(),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(contextLength ? { context_length: contextLength } : {}),
     ...(options.structured
       ? {
           response_format: {
@@ -224,34 +237,64 @@ async function openStream(
           }
         }
       : {})
-  })
+  } as unknown as Parameters<typeof client.chat.completions.create>[0]
+
+  // 传入第二参数后重载无法收窄到流式类型，这里显式声明为 chunk 异步迭代器
+  return (await client.chat.completions.create(params, {
+    signal: options.signal
+  })) as AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
 }
 
 export async function* streamChat(
-  messages: { role: 'system' | 'user' | 'assistant'; content: string }[]
+  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+  signal?: AbortSignal
 ): AsyncGenerator<string> {
   const client = getClient()
-  const structured = structuredOutputEnabled()
+  let structured = structuredOutputEnabled()
 
   let stream
   try {
-    stream = await openStream(client, messages, { structured })
+    stream = await openStream(client, messages, { structured, signal })
   } catch (error) {
-    if (!structured) throw error
+    if (!structured || signal?.aborted) throw error
     // 端点不支持 json_schema 时降级重试一次（zod 校验层仍在兜底）
     console.warn(
       '[ai] 结构化输出请求失败，降级为普通模式:',
       error instanceof Error ? error.message : error
     )
-    stream = await openStream(client, messages, { structured: false })
+    structured = false
+    stream = await openStream(client, messages, { structured: false, signal })
   }
 
+  // 可观测性：首 token 延迟/总耗时/结束原因（本地模型调参时最需要的三项）
+  const startedAt = Date.now()
+  let ttftMs: number | null = null
+  let outputChars = 0
+  let finishReason: string | null = null
+
   for await (const chunk of stream) {
-    const content = chunk.choices[0]?.delta?.content || ''
+    if (signal?.aborted) break
+    const choice = chunk.choices[0]
+    if (choice?.finish_reason) finishReason = choice.finish_reason
+    const content = choice?.delta?.content || ''
     if (content) {
+      if (ttftMs === null) ttftMs = Date.now() - startedAt
+      outputChars += content.length
       yield content
     }
   }
+
+  console.log(
+    '[ai] stream',
+    JSON.stringify({
+      model: getModel(),
+      structured,
+      ttftMs,
+      totalMs: Date.now() - startedAt,
+      outputChars,
+      finishReason
+    })
+  )
 }
 
 /**
@@ -273,6 +316,10 @@ export async function getChatCompletion(
   if (reasoning && isLocalBaseUrl()) {
     params.reasoning_effort = reasoning
   }
+  const contextLength = getContextLength()
+  if (contextLength) {
+    params.context_length = contextLength
+  }
   const res = (await client.chat.completions.create(
     params as unknown as Parameters<typeof client.chat.completions.create>[0]
   )) as { choices?: { message?: { content?: string } }[] }
@@ -284,6 +331,7 @@ export async function getChatCompletion(
     .trim()
 }
 
-export function checkConfig(): boolean {
-  return !!process.env.AI_BASE_URL
+/** @returns 配置错误文案；合法时返回 null */
+export function checkConfig(): string | null {
+  return checkAiEnv()
 }

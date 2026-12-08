@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { buildMessages } from '@/lib/prompts'
 import { streamChat, checkConfig } from '@/lib/ai'
+import { applyGameUpdate } from '@/lib/game-update'
 import {
   createInitialSave,
   getSave,
@@ -17,75 +18,63 @@ import { summarizeSaveIfStale } from '@/lib/summary'
 import { loadStoryConfig } from '@/lib/game-data'
 import { parseGameUpdate, narrationPreview } from '@/lib/parser'
 import { chatRequestSchema } from '@/lib/schema'
-import { getAffectionStage } from '@/lib/affection'
-import { generateId } from '@/lib/utils'
 import { unlockEnding } from '@/lib/global-progress'
 import type { ParsedGameUpdate } from '@/lib/schema'
-import type { SaveData, GameEvent, Message } from '@/types'
+import type { SaveData, Message } from '@/types'
 
 export const runtime = 'nodejs'
 
-// 状态变更的唯一合法入口：数值 clamp 到合法区间、day 只增不减、章节枚举校验（引擎侧硬执法）
-function applyStateChanges(
-  save: SaveData,
-  changes: NonNullable<ParsedGameUpdate['stateChanges']>
-): Partial<SaveData> {
-  const next: Partial<SaveData> = {}
-  if (changes.hp !== undefined) {
-    next.hp = Math.max(0, Math.min(save.maxHp, changes.hp))
-  }
-  if (changes.mp !== undefined) {
-    next.mp = Math.max(0, Math.min(save.maxMp, changes.mp))
-  }
-  if (changes.gold !== undefined) {
-    next.gold = Math.max(0, changes.gold)
-  }
-  if (changes.day !== undefined) {
-    next.day = Math.max(save.day, Math.floor(changes.day))
-  }
-  if (changes.location) next.location = changes.location
-  if (changes.chapter) {
-    // B8：章节枚举校验——不在配置列表中的章节变更直接忽略
-    const chapters = loadStoryConfig().chapters
-    if (
-      !chapters ||
-      chapters.length === 0 ||
-      chapters.includes(changes.chapter)
-    ) {
-      next.chapter = changes.chapter
+/**
+ * 字符串感知的花括号平衡追踪：判断流式输出里的 game_update JSON 是否已闭合。
+ * （叙述文本中出现的 { } 不计入，避免闭合判断永远不成立）
+ */
+function createJsonBalanceTracker() {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let started = false
+  return {
+    push(chunk: string) {
+      for (const ch of chunk) {
+        if (inString) {
+          if (escaped) escaped = false
+          else if (ch === '\\') escaped = true
+          else if (ch === '"') inString = false
+          continue
+        }
+        if (ch === '"') inString = true
+        else if (ch === '{') {
+          depth++
+          started = true
+        } else if (ch === '}') depth--
+      }
+    },
+    get isClosed() {
+      return started && depth <= 0 && !inString
     }
   }
-  if (changes.time) next.time = changes.time
-  return next
 }
 
 export async function POST(req: NextRequest) {
-  if (!checkConfig()) {
-    return new Response(
-      JSON.stringify({
-        error: 'AI 配置未设置，请在 .env 中配置 AI_BASE_URL 和 AI_API_KEY'
-      }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } }
-    )
+  const configError = checkConfig()
+  if (configError) {
+    return Response.json({ error: configError }, { status: 400 })
   }
 
   let rawBody: unknown
   try {
     rawBody = await req.json()
   } catch {
-    return new Response(JSON.stringify({ error: '请求体必须是合法 JSON' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' }
-    })
+    return Response.json({ error: '请求体必须是合法 JSON' }, { status: 400 })
   }
 
   const bodyResult = chatRequestSchema.safeParse(rawBody)
   if (!bodyResult.success) {
-    return new Response(
-      JSON.stringify({
+    return Response.json(
+      {
         error: `请求参数不合法: ${bodyResult.error.issues[0]?.message ?? ''}`
-      }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } }
+      },
+      { status: 400 }
     )
   }
   const { saveId, message, playerName, regenerate, debug } = bodyResult.data
@@ -108,10 +97,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!save) {
-    return new Response(JSON.stringify({ error: '未找到存档' }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json' }
-    })
+    return Response.json({ error: '未找到存档' }, { status: 404 })
   }
 
   // C1 重新生成：移除最后一轮对话，状态以首次生成为准（narration/choices 重掷）
@@ -119,10 +105,7 @@ export async function POST(req: NextRequest) {
   if (isRegenerate) {
     const popped = await popLastTurn(save.id)
     if (!popped) {
-      return new Response(JSON.stringify({ error: '没有可重新生成的回合' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' }
-      })
+      return Response.json({ error: '没有可重新生成的回合' }, { status: 400 })
     }
   }
 
@@ -140,14 +123,8 @@ export async function POST(req: NextRequest) {
     (process.env.AI_RECALL || 'on').toLowerCase() !== 'off' &&
     countConversation(save.id) > RECALL_MIN_MESSAGES
   ) {
-    const recallQuery = [
-      message,
-      ...save.relations
-        .filter((r) => r.affection > 0)
-        .slice(0, 5)
-        .map((r) => r.characterName),
-      save.location
-    ].join(' ')
+    // 检索词只用玩家输入与当前地点：角色名列表会把大量无关片段召回
+    const recallQuery = [message, save.location].join(' ')
     relatedMemories = searchMemories(save.id, recallQuery)
   }
 
@@ -174,16 +151,12 @@ export async function POST(req: NextRequest) {
 
     const stream = new ReadableStream({
       start(controller) {
-        // content 与 done 必须分开发送：客户端把 done 视为终止标记，
-        // 同包发送会导致内容被丢弃
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({ content: opening, narration: opening, choices: [] })}\n\n`
+        const emit = (payload: Record<string, unknown>) =>
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
           )
-        )
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`)
-        )
+        emit({ narration: opening, choices: [] })
+        emit({ done: true, narration: opening })
         controller.close()
       }
     })
@@ -199,96 +172,63 @@ export async function POST(req: NextRequest) {
 
   const stream = new ReadableStream({
     async start(controller) {
-      let fullContent = ''
-      // 解析字段只发一次：JSON 闭合后的尾随 chunk 会让 parseGameUpdate 反复成功，
-      // 增量字段（harmonyChange/affectionChanges/newItems）若重复 emit 会被前端重复累加
-      let updateEmitted = false
-      // 花括号平衡计数：JSON 闭合前跳过重解析，避免流式期间 O(n²) 的解析开销
-      let openBraces = 0
-
-      try {
-        for await (const chunk of streamChat(messages)) {
-          fullContent += chunk
-          for (const ch of chunk) {
-            if (ch === '{') openBraces++
-            else if (ch === '}') openBraces--
-          }
-
-          const parsed =
-            openBraces <= 0 && fullContent.includes('{')
-              ? parseGameUpdate(fullContent)
-              : null
-
-          const payload: Record<string, unknown> = {
-            content: fullContent,
-            narration:
-              parsed && parsed.narration !== ''
-                ? parsed.narration
-                : narrationPreview(fullContent),
-            choices: parsed?.choices ?? []
-          }
-
-          if (parsed && !updateEmitted) {
-            updateEmitted = true
-            if (parsed.newMemory) {
-              payload.newMemory = parsed.newMemory
-            }
-            if (parsed.stateChanges) {
-              payload.stateChanges = applyStateChanges(
-                save,
-                parsed.stateChanges
-              )
-            }
-            if (parsed.affectionChanges) {
-              payload.affectionChanges = parsed.affectionChanges
-            }
-            if (parsed.affectionReason) {
-              payload.affectionReason = parsed.affectionReason
-            }
-            if (parsed.flagsChanges) {
-              payload.flagsChanges = parsed.flagsChanges
-            }
-            if (parsed.harmonyChange !== undefined) {
-              payload.harmonyChange = parsed.harmonyChange
-            }
-            if (parsed.presentCharacters) {
-              // 头像精确匹配：只保留白名单内的角色 ID（防编造 ID），最多 4 个
-              const validIds = new Set(save.relations.map((r) => r.characterId))
-              const ids = parsed.presentCharacters
-                .filter((id) => validIds.has(id))
-                .slice(0, 4)
-              if (ids.length > 0) {
-                payload.presentCharacters = ids
-              }
-            }
-            if (parsed.newItems) {
-              payload.newItems = parsed.newItems
-            }
-            if (parsed.scene) {
-              payload.scene = parsed.scene
-            }
-            if (parsed.ending) {
-              payload.ending = parsed.ending
-            }
-          }
-
+      const emit = (payload: Record<string, unknown>) => {
+        try {
           controller.enqueue(
             encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
           )
+        } catch {
+          // 客户端已断开（玩家点了停止）：忽略写入失败，持久化照常进行
         }
-
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`)
-        )
-      } catch (error) {
-        try {
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify({ error: error instanceof Error ? error.message : '未知错误' })}\n\n`
-            )
-          )
-        } catch {}
       }
+
+      let fullContent = ''
+      let parsed: ParsedGameUpdate | null = null
+      let parseAttempted = false
+      let lastPreview = ''
+      const balance = createJsonBalanceTracker()
+
+      try {
+        for await (const chunk of streamChat(messages, req.signal)) {
+          // 玩家点了停止：立刻收手，只持久化已生成的部分（与前端展示保持一致）
+          if (req.signal.aborted) break
+          fullContent += chunk
+          balance.push(chunk)
+
+          // JSON 闭合后只解析一次：尾随 chunk 不再重复解析（避免 O(n²)）
+          if (!parseAttempted && balance.isClosed) {
+            parseAttempted = true
+            parsed = parseGameUpdate(fullContent)
+          }
+
+          // 增量叙述：只发新增片段（服务端保证拼接后等于当前预览），
+          // 不再每 chunk 重发全文；出现非前缀跳变时用 narrationReset 让前端整体替换
+          const preview = parsed?.narration || narrationPreview(fullContent)
+          const payload: Record<string, unknown> = {}
+          if (preview !== lastPreview) {
+            if (preview.startsWith(lastPreview)) {
+              payload.narration = preview.slice(lastPreview.length)
+            } else {
+              payload.narration = preview
+              payload.narrationReset = true
+            }
+            lastPreview = preview
+          }
+          if (parsed?.choices?.length) payload.choices = parsed.choices
+          if (Object.keys(payload).length > 0) emit(payload)
+        }
+      } catch (error) {
+        if (!req.signal.aborted) {
+          emit({
+            error: error instanceof Error ? error.message : '未知错误'
+          })
+        }
+      }
+
+      const finalNarration = parsed?.narration || narrationPreview(fullContent)
+      let updatedSave: SaveData | null = null
+      let presentCharacters: string[] | undefined
+      let affectionReason: string | undefined
 
       try {
         const userMsg: Message = {
@@ -313,116 +253,31 @@ export async function POST(req: NextRequest) {
 
         // #18：启发式摘要只需最近 6 条
         const updatedDialogueHistory = getConversation(save!.id, 6)
-        const summary = summarizeConversation(
-          updatedDialogueHistory,
-          save!.summary
-        )
-
-        const parsed = parseGameUpdate(fullContent)
-
         const updateData: Partial<SaveData> = {
-          summary
+          summary: summarizeConversation(updatedDialogueHistory, save!.summary)
         }
 
-        // C1 重新生成：只重掷叙述与选项，状态以首次生成为准（避免好感度等增量被重复应用）
-        if (parsed && !isRegenerate) {
+        if (parsed) {
+          // 状态变更统一走 applyGameUpdate（与前端共用同一套 clamp 规则）；
+          // C1 重新生成只重掷叙述与选项，不重复应用增量
           const freshSave = getSave(save!.id) || save!
-
-          if (parsed.stateChanges) {
-            Object.assign(
-              updateData,
-              applyStateChanges(freshSave, parsed.stateChanges)
-            )
-          }
-
-          if (parsed.affectionChanges) {
-            updateData.relations = freshSave.relations.map((r) => {
-              // B6：单回合好感度变化硬执法，clamp ±10
-              const raw = parsed.affectionChanges![r.characterId] ?? 0
-              const change = Math.max(-10, Math.min(10, raw))
-              if (change !== 0) {
-                const newAffection = Math.max(
-                  0,
-                  Math.min(100, r.affection + change)
-                )
-                return {
-                  ...r,
-                  affection: newAffection,
-                  stage: getAffectionStage(newAffection)
-                }
+          const result = applyGameUpdate(freshSave, parsed)
+          presentCharacters = result.presentCharacters
+          affectionReason = result.affectionReason
+          if (!isRegenerate) {
+            Object.assign(updateData, result.update)
+            if (result.ending) {
+              // C6：结局解锁写入跨存档全局进度
+              try {
+                unlockEnding(result.ending)
+              } catch (progressError) {
+                console.error('[chat] 结局图鉴解锁失败:', progressError)
               }
-              return r
-            })
-          }
-
-          if (parsed.harmonyChange !== undefined) {
-            updateData.harmony = Math.max(
-              0,
-              Math.min(100, freshSave.harmony + parsed.harmonyChange)
-            )
-          }
-
-          if (parsed.newItems) {
-            const currentItems = [...freshSave.inventory]
-            for (const newItem of parsed.newItems) {
-              const existing = currentItems.find((i) => i.itemId === newItem.id)
-              if (existing) {
-                existing.quantity += 1
-              } else {
-                currentItems.push({
-                  itemId: newItem.id,
-                  itemName: newItem.name,
-                  quantity: 1
-                })
-              }
-            }
-            updateData.inventory = currentItems
-          }
-
-          if (parsed.newMemory) {
-            const event: GameEvent = parsed.newMemory
-            const alreadyExists = freshSave.memories.some(
-              (m) => m.type === event.type && m.content === event.content
-            )
-            if (!alreadyExists) {
-              updateData.memories = [
-                ...freshSave.memories,
-                {
-                  id: generateId(),
-                  type: event.type,
-                  content: event.content,
-                  importance: event.importance,
-                  createdAt: new Date().toISOString(),
-                  day: freshSave.day,
-                  chapter: freshSave.chapter
-                }
-              ]
-            }
-          }
-
-          if (parsed.scene) {
-            updateData.scene = parsed.scene
-          }
-
-          if (parsed.flagsChanges) {
-            // B5：剧情标记合并（LLM 只能输出配置声明的白名单 key——由结构化输出语法层保证）
-            updateData.flags = {
-              ...(freshSave.flags ?? {}),
-              ...parsed.flagsChanges
-            }
-          }
-
-          if (parsed.ending) {
-            // C6：结局解锁写入跨存档全局进度
-            try {
-              unlockEnding(parsed.ending)
-            } catch (progressError) {
-              console.error('[chat] 结局图鉴解锁失败:', progressError)
             }
           }
         }
 
-        await updateSave(save!.id, updateData)
+        updatedSave = await updateSave(save!.id, updateData)
 
         // M3 真 LLM 摘要：累计足够新消息后异步执行，不阻塞本回合响应；
         // 失败静默（下回合重试），AI_SUMMARY=off 可关闭
@@ -439,46 +294,47 @@ export async function POST(req: NextRequest) {
 
         // D4 调试面板：附带诊断信息（请求提示词预览/原始输出/解析结果/耗时）
         if (debug) {
-          try {
-            controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({
-                  debug: {
-                    requestMessages: messages.map((m) => ({
-                      role: m.role,
-                      chars: m.content.length,
-                      preview: m.content.slice(0, 800)
-                    })),
-                    totalPromptChars: messages.reduce(
-                      (sum, m) => sum + m.content.length,
-                      0
-                    ),
-                    rawOutput: fullContent.slice(0, 2000),
-                    rawOutputChars: fullContent.length,
-                    parsedOk: !!parsed,
-                    choicesCount: parsed?.choices?.length ?? 0,
-                    relatedMemories: relatedMemories.length,
-                    totalMessages
-                  }
-                })}\n\n`
-              )
-            )
-          } catch {}
+          emit({
+            debug: {
+              requestMessages: messages.map((m) => ({
+                role: m.role,
+                chars: m.content.length,
+                preview: m.content.slice(0, 800)
+              })),
+              totalPromptChars: messages.reduce(
+                (sum, m) => sum + m.content.length,
+                0
+              ),
+              rawOutput: fullContent.slice(0, 2000),
+              rawOutputChars: fullContent.length,
+              parsedOk: !!parsed,
+              choicesCount: parsed?.choices?.length ?? 0,
+              relatedMemories: relatedMemories.length,
+              totalMessages
+            }
+          })
         }
       } catch (error) {
         console.error('[chat] 存档持久化失败:', error)
-        try {
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify({ persistError: '本回合进度保存失败，最新状态可能未写入存档，请查看服务端日志' })}\n\n`
-            )
-          )
-        } catch {}
-      } finally {
-        try {
-          controller.close()
-        } catch {}
+        emit({
+          persistError:
+            '本回合进度保存失败，最新状态可能未写入存档，请查看服务端日志'
+        })
       }
+
+      // 终止事件：携带权威叙述与存档快照，前端以它为准渲染最终状态
+      emit({
+        done: true,
+        narration: finalNarration,
+        choices: parsed?.choices ?? [],
+        presentCharacters,
+        affectionReason,
+        save: updatedSave ?? undefined
+      })
+
+      try {
+        controller.close()
+      } catch {}
     }
   })
 

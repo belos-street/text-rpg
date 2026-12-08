@@ -8,18 +8,21 @@ interface ScrollAreaProps extends React.ComponentPropsWithoutRef<
   typeof ScrollAreaPrimitive.Root
 > {
   viewportRef?: React.Ref<HTMLDivElement>
+  /** 视口滚动事件（Radix 不转发到 Viewport，需要显式透传） */
+  onViewportScroll?: React.UIEventHandler<HTMLDivElement>
 }
 
 const ScrollArea = React.forwardRef<
   React.ComponentRef<typeof ScrollAreaPrimitive.Root>,
   ScrollAreaProps
->(({ className, children, viewportRef, ...props }, ref) => (
+>(({ className, children, viewportRef, onViewportScroll, ...props }, ref) => (
   <ScrollAreaPrimitive.Root
     ref={ref}
     className={cn('relative overflow-hidden', className)}
     {...props}>
     <ScrollAreaPrimitive.Viewport
       ref={viewportRef}
+      onScroll={onViewportScroll}
       className="h-full w-full rounded-[inherit]">
       {children}
     </ScrollAreaPrimitive.Viewport>

@@ -1,6 +1,6 @@
 import { getChatCompletion } from './ai'
 import { extractNarration } from './parser'
-import { updateSave } from './storage'
+import { mutateSave } from './storage'
 import type { Message } from '@/types'
 
 /**
@@ -83,8 +83,15 @@ export async function summarizeSaveIfStale(
       summary.length > SUMMARY_MAX_CHARS
         ? summary.slice(0, SUMMARY_MAX_CHARS)
         : summary
-    await updateSave(saveId, { summary: trimmed, summarySeq: totalMessages })
-    return true
+    // CAS：LLM 调用耗时数秒，期间可能已有另一次摘要写入；summarySeq 未变才写，
+    // 否则放弃本次结果（下回合 isSummaryStale 仍为真，会自动重试）
+    const written = await mutateSave(saveId, (save) =>
+      (save.summarySeq ?? 0) === (summarySeq ?? 0)
+        ? { summary: trimmed, summarySeq: totalMessages }
+        : null
+    )
+    if (!written) return false
+    return (written.summarySeq ?? 0) === totalMessages
   } catch (error) {
     console.error('[summary] 摘要生成失败（下回合重试）:', error)
     return false

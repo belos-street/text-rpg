@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect } from 'react'
 import type { Choice } from '@/types'
 import { Button } from '@/components/ui/button'
 
@@ -12,6 +13,29 @@ interface ChoicePanelProps {
 const VARIANT_MAP = ['default', 'secondary', 'outline', 'ghost'] as const
 
 export function ChoicePanel({ choices, onChoice, disabled }: ChoicePanelProps) {
+  // 数字键 1-4 快捷选择（输入框聚焦时不拦截）
+  useEffect(() => {
+    if (choices.length === 0 || disabled) return
+    const handler = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')
+      ) {
+        return
+      }
+      const index = Number(e.key) - 1
+      if (!Number.isInteger(index) || index < 0 || index >= choices.length) {
+        return
+      }
+      e.preventDefault()
+      onChoice(choices[index].id)
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [choices, disabled, onChoice])
+
   if (choices.length === 0) return null
 
   return (
@@ -29,7 +53,7 @@ export function ChoicePanel({ choices, onChoice, disabled }: ChoicePanelProps) {
               onClick={() => onChoice(choice.id)}
               disabled={disabled}>
               <span className="text-muted-foreground font-mono text-xs mr-3 shrink-0">
-                {String.fromCharCode(65 + i)}
+                {i + 1}
               </span>
               <span className="min-w-0">{choice.text}</span>
             </Button>

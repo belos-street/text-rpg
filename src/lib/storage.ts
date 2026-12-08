@@ -159,6 +159,24 @@ export function updateSave(
   return enqueueWrite(validId, () => updateSaveNow(validId, data))
 }
 
+/**
+ * 读改写原子化：mutator 在写队列内拿到最新存档，返回要写入的字段，
+ * 返回 null 表示放弃本次写入（用于 CAS：调用方基于旧快照计算时避免覆盖新值）。
+ */
+export function mutateSave(
+  id: string,
+  mutator: (save: SaveData) => Partial<SaveData> | null
+): Promise<SaveData | null> {
+  const validId = normalizeSaveId(id)
+  if (!validId) return Promise.resolve(null)
+  return enqueueWrite(validId, () => {
+    const save = getSave(validId)
+    if (!save) return null
+    const patch = mutator(save)
+    return patch ? updateSaveNow(validId, patch) : save
+  })
+}
+
 export function deleteSave(id: string): boolean {
   const validId = normalizeSaveId(id)
   if (!validId) return false
@@ -179,21 +197,23 @@ export function getConversation(saveId: string, limit?: number): Message[] {
     limit && limit > 0
       ? db
           .query(
-            'SELECT role, content, day, chapter FROM conversations WHERE save_id = ? ORDER BY seq DESC LIMIT ?'
+            'SELECT seq, role, content, day, chapter FROM conversations WHERE save_id = ? ORDER BY seq DESC LIMIT ?'
           )
           .all(validId, limit)
       : db
           .query(
-            'SELECT role, content, day, chapter FROM conversations WHERE save_id = ? ORDER BY seq ASC'
+            'SELECT seq, role, content, day, chapter FROM conversations WHERE save_id = ? ORDER BY seq ASC'
           )
           .all(validId)
   ) as {
+    seq: number
     role: string
     content: string
     day: number | null
     chapter: string | null
   }[]
   const messages = rows.map((row) => ({
+    id: String(row.seq),
     role: row.role as Message['role'],
     content: row.content,
     day: row.day ?? undefined,
@@ -240,8 +260,11 @@ export function searchMemories(
     .get(validId) as { max: number | null }
   if (maxSeqRow.max === null) return []
 
-  // FTS5 保留字安全：token 只含 CJK/字母数字（toBigrams 已剔除标点），加引号兜底
-  const match = tokens.map((t) => `"${t}"`).join(' OR ')
+  // FTS5 保留字安全：token 只含 CJK/字母数字（toBigrams 已剔除标点），加引号兜底；
+  // save_id 作为列过滤前置，避免 MATCH 命中其他存档的行后再被 SQL 过滤（长战役下全表扫描）
+  const match = `save_id:"${validId}" AND (${tokens
+    .map((t) => `"${t}"`)
+    .join(' OR ')})`
   const rows = db
     .query(
       `SELECT c.seq, c.role, c.content, c.day, c.chapter

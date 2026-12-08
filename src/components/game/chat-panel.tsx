@@ -1,6 +1,7 @@
 'use client'
 
 import { memo, useCallback, useEffect, useRef, useMemo, useState } from 'react'
+import { ArrowDown } from 'lucide-react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { NarrativeText } from './narrative-text'
 import { CharacterAvatar } from './character-avatar'
@@ -21,6 +22,10 @@ interface ChatPanelProps {
 
 /** 聊天头像最多并排显示的提及角色数 */
 const MAX_MENTIONED = 3
+/** 距底部小于该值视为"贴在底部"，才允许自动跟随 */
+const AT_BOTTOM_THRESHOLD = 80
+/** 距底部超过该值时显示"回到底部"按钮 */
+const JUMP_BUTTON_THRESHOLD = 240
 
 type NameIdPair = { id: string; name: string }
 
@@ -87,7 +92,7 @@ const MessageRow = memo(function MessageRow({
             : 'bg-zinc-800/50 text-zinc-100 rounded-bl-md border border-zinc-700/50 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3)]'
         }`}>
         {msg.role === 'user' ? (
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+          <p className="whitespace-pre-wrap text-narrative text-zinc-100">
             <span className="inline-flex items-start gap-1.5">
               <span className="shrink-0 text-base leading-relaxed">🧑</span>
               <span>{msg.content}</span>
@@ -148,6 +153,8 @@ export function ChatPanel({
   const scrollRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const [dayMessageLimit, setDayMessageLimit] = useState(MESSAGE_PAGE_SIZE)
+  const isAtBottomRef = useRef(true)
+  const [showJumpButton, setShowJumpButton] = useState(false)
 
   const avatarMap = useMemo(() => {
     const map = new Map<string, string>()
@@ -163,15 +170,18 @@ export function ChatPanel({
     [currentStreamContent, avatarMap]
   )
 
-  const scrollToBottom = useCallback(() => {
-    if (viewportRef.current) {
-      requestAnimationFrame(() => {
-        viewportRef.current?.scrollTo({
-          top: viewportRef.current.scrollHeight,
-          behavior: 'smooth'
-        })
-      })
-    }
+  const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
+    const el = viewportRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior })
+  }, [])
+
+  const handleViewportScroll = useCallback(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    isAtBottomRef.current = distance < AT_BOTTOM_THRESHOLD
+    setShowJumpButton(distance > JUMP_BUTTON_THRESHOLD)
   }, [])
 
   const displayMessages = useMemo(
@@ -212,23 +222,39 @@ export function ChatPanel({
     setDayMessageLimit((limit) => limit + MESSAGE_PAGE_SIZE)
   }, [])
 
+  // 新消息/切换日期：平滑滚到底（玩家手动上翻时不打扰）
   useEffect(() => {
-    scrollToBottom()
-  }, [filteredMessages.length, currentStreamContent, scrollToBottom])
+    if (isAtBottomRef.current) scrollToBottom('smooth')
+  }, [filteredMessages.length, scrollToBottom])
+
+  // 流式内容：即时跟随（smooth 会被下一个 chunk 打断产生抖动）
+  useEffect(() => {
+    if (isAtBottomRef.current) scrollToBottom('auto')
+  }, [currentStreamContent, scrollToBottom])
 
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <div className="relative flex flex-col flex-1 min-h-0">
       <ScrollArea
         className="flex-1 px-4"
         ref={scrollRef}
-        viewportRef={viewportRef}>
+        viewportRef={viewportRef}
+        onViewportScroll={handleViewportScroll}>
         <div className="space-y-4 py-4 max-w-3xl mx-auto">
           {filteredMessages.length === 0 && !isStreaming && (
             <div className="flex flex-col items-center justify-center h-full min-h-[200px] text-zinc-600">
-              <p className="text-lg">{emptyTitle || '冒险即将开始...'}</p>
-              <p className="text-sm">
-                {emptySubtitle || '输入你的名字，开启异世界之旅'}
-              </p>
+              {displayMessages.length === 0 ? (
+                <>
+                  <p className="text-lg">{emptyTitle || '冒险即将开始...'}</p>
+                  <p className="text-sm">
+                    {emptySubtitle || '输入你的名字，开启异世界之旅'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-lg">第 {selectedDay} 天没有记录</p>
+                  <p className="text-sm">在侧边栏「章节」里选择其他日期查看</p>
+                </>
+              )}
             </div>
           )}
 
@@ -244,7 +270,7 @@ export function ChatPanel({
             const globalIdx = globalIndexMap[hiddenCount + j]
             return (
               <MessageRow
-                key={`${selectedDay}-${hiddenCount + j}`}
+                key={msg.id ?? `${selectedDay}-${globalIdx}`}
                 msg={msg}
                 globalIdx={globalIdx}
                 delay={j * 0.04}
@@ -264,7 +290,7 @@ export function ChatPanel({
                   characterEmoji={characterEmoji}
                 />
                 <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-zinc-700/50 bg-zinc-800/50 px-4 py-3 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3)]">
-                  <span className="whitespace-pre-wrap text-sm leading-relaxed">
+                  <span className="whitespace-pre-wrap text-narrative">
                     <NarrativeText
                       text={currentStreamContent}
                       characterEmoji={characterEmoji}
@@ -276,6 +302,17 @@ export function ChatPanel({
             )}
         </div>
       </ScrollArea>
+
+      {showJumpButton && (
+        <button
+          type="button"
+          aria-label="回到底部"
+          onClick={() => scrollToBottom('smooth')}
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-zinc-700/60 bg-zinc-900/95 text-xs text-zinc-300 shadow-[0_4px_16px_rgba(0,0,0,0.4)] hover:text-zinc-100 hover:border-zinc-600 transition-colors">
+          <ArrowDown className="size-3.5" />
+          回到底部
+        </button>
+      )}
     </div>
   )
 }

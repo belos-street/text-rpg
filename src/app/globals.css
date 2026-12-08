@@ -49,8 +49,12 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --font-sans:
-    'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, 'Microsoft YaHei', sans-serif;
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
+  /* 叙事正文：比 UI 文本略大、行高更松，长文阅读优先 */
+  --text-narrative: 0.9375rem;
+  --text-narrative--line-height: 1.8;
   --font-mono:
     'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, 'Courier New',
     monospace;

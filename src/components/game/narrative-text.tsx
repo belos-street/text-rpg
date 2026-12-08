@@ -100,35 +100,43 @@ export function NarrativeText({
   text,
   characterEmoji = {}
 }: NarrativeTextProps) {
-  // 流式期间 text 每个 chunk 都在变，memo 避免已完成段落的重复解析
-  const segments = useMemo(() => parseNarrative(text), [text])
-
-  function getCharacterEmoji(name: string): string {
-    return characterEmoji[name] || '👤'
-  }
-
-  return (
-    <span className="whitespace-pre-wrap text-sm leading-relaxed">
-      {segments.map((seg, i) => {
-        if (seg.type === 'character_dialogue') {
-          const emoji = getCharacterEmoji(seg.characterName || '')
-          return (
-            <span key={i} className="inline-flex items-start gap-1.5 my-0.5">
-              <span
-                className="shrink-0 text-base leading-relaxed"
-                title={seg.characterName}>
-                {emoji}
-              </span>
-              <span className="text-amber-200">「{seg.text}」</span>
-            </span>
-          )
+  // 流式期间 text 每个 chunk 都在变，整段渲染结果 memo 化避免重复解析
+  const content = useMemo(
+    () =>
+      text.split('\n').map((paragraph, p) => {
+        if (paragraph.trim() === '') {
+          // 空行 → 段落间距
+          return <span key={p} className="block h-3" />
         }
         return (
-          <span key={i} className={styleMap[seg.type]}>
-            {seg.full}
+          <span key={p} className="block">
+            {parseNarrative(paragraph).map((seg, i) => {
+              if (seg.type === 'character_dialogue') {
+                const emoji = characterEmoji[seg.characterName || ''] || '👤'
+                return (
+                  <span key={i} className="inline-flex items-start gap-1.5">
+                    <span
+                      className="shrink-0 text-base leading-relaxed"
+                      title={seg.characterName}>
+                      {emoji}
+                    </span>
+                    <span className="text-amber-200">「{seg.text}」</span>
+                  </span>
+                )
+              }
+              return (
+                <span key={i} className={styleMap[seg.type]}>
+                  {seg.full}
+                </span>
+              )
+            })}
           </span>
         )
-      })}
-    </span>
+      }),
+    [text, characterEmoji]
+  )
+
+  return (
+    <span className="block whitespace-pre-wrap text-narrative">{content}</span>
   )
 }

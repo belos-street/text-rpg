@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
-import { Save, Menu, RefreshCw, Download } from 'lucide-react'
+import { Menu, RefreshCw, Download } from 'lucide-react'
 import { StatusBar } from '@/components/game/status-bar'
 import { ChatPanel } from '@/components/game/chat-panel'
 import { ChoicePanel } from '@/components/game/choice-panel'
@@ -12,21 +12,13 @@ import { TitleScreen } from '@/components/game/title-screen'
 import { DeleteConfirmDialog } from '@/components/game/delete-confirm-dialog'
 import { useStreamChat } from '@/hooks/use-stream-chat'
 import {
-  extractNarration,
   extractChoices,
+  extractNarration,
   parseGameUpdate,
   narrationPreview
 } from '@/lib/parser'
-import { getAffectionStage } from '@/lib/affection'
 import { generateId } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription
-} from '@/components/ui/dialog'
 import type {
   PlayerState,
   Choice,
@@ -53,6 +45,11 @@ const DEFAULT_PLAYER_STATE: PlayerState = {
   time: ''
 }
 
+interface Toast {
+  id: string
+  text: string
+}
+
 export default function GamePage() {
   const [gameStarted, setGameStarted] = useState(false)
   const [nameInput, setNameInput] = useState('')
@@ -62,12 +59,11 @@ export default function GamePage() {
   const [messages, setMessages] = useState<Message[]>([])
   const playerStateRef = useRef(playerState)
   const messagesRef = useRef(messages)
-  playerStateRef.current = playerState
-  messagesRef.current = messages
   const gameStartedRef = useRef(false)
   const [choices, setChoices] = useState<Choice[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [thinkingSeconds, setThinkingSeconds] = useState(0)
   const [currentStreamContent, setCurrentStreamContent] = useState('')
   const [showSidebar, setShowSidebar] = useState(false)
   const [selectedDay, setSelectedDay] = useState<number>(1)
@@ -75,7 +71,6 @@ export default function GamePage() {
   const [inventory, setInventory] = useState<InventoryItem[]>([])
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [harmony, setHarmony] = useState(50)
-  const [showSaveDialog, setShowSaveDialog] = useState(false)
   const [showTitleScreen, setShowTitleScreen] = useState(true)
   const [showNewGame, setShowNewGame] = useState(false)
   const [saves, setSaves] = useState<SaveMeta[]>([])
@@ -88,7 +83,8 @@ export default function GamePage() {
   const [characters, setCharacters] = useState<
     Record<string, CharacterProfile>
   >({})
-  const [affectionToast, setAffectionToast] = useState<string | null>(null)
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const [configError, setConfigError] = useState<string | null>(null)
   const [endingCount, setEndingCount] = useState<number | null>(null)
   // D4 调试面板：仅当 URL 带 ?debug=1 时启用
   const [debugEnabled] = useState(
@@ -107,6 +103,22 @@ export default function GamePage() {
     emptyChatSubtitle: ''
   })
 
+  // ref 同步放在 effect 中（渲染期赋值在并发模式下可能读到旧值）
+  useEffect(() => {
+    playerStateRef.current = playerState
+  }, [playerState])
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  const pushToast = useCallback((text: string) => {
+    const id = generateId()
+    setToasts((prev) => [...prev, { id, text }])
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 4000)
+  }, [])
+
   const displayMessages = useMemo(
     () => messages.filter((m) => m.role !== 'system'),
     [messages]
@@ -118,6 +130,7 @@ export default function GamePage() {
       setIsLoading(true)
       setCurrentStreamContent('')
       setChoices([])
+      setThinkingSeconds(0)
     },
     onStreamContent: (content: string) => {
       if (content === '') {
@@ -127,102 +140,49 @@ export default function GamePage() {
       }
     },
     onChoices: (c: Choice[]) => setChoices(c),
-    onNewMemory: (mem: Omit<MemoryItem, 'id' | 'createdAt'>) => {
-      setMemories((prev) => {
-        const exists = prev.some(
-          (m) => m.type === mem.type && m.content === mem.content
+    // 状态变更由服务端统一应用（applyGameUpdate），前端只负责渲染权威快照
+    onSave: (save: SaveData) => {
+      setPlayerState((prev) => ({
+        ...prev,
+        playerName: save.playerName,
+        hp: save.hp,
+        maxHp: save.maxHp,
+        mp: save.mp,
+        maxMp: save.maxMp,
+        gold: save.gold,
+        location: save.location,
+        chapter: save.chapter,
+        day: save.day,
+        time: save.time
+      }))
+      if (save.day !== playerStateRef.current.day) {
+        setSelectedDay(save.day)
+      }
+      setRelations(save.relations ?? [])
+      setInventory(save.inventory ?? [])
+      setHarmony(save.harmony ?? 50)
+      // 新记忆补上 messageIndex（本回合即将追加的 assistant 消息位置），供侧边栏跳转
+      const nextIndex = messagesRef.current.filter(
+        (m) => m.role !== 'system'
+      ).length
+      setMemories(
+        (save.memories ?? []).map((mem) =>
+          mem.messageIndex != null ? mem : { ...mem, messageIndex: nextIndex }
         )
-        if (exists) return prev
-        return [
-          ...prev,
-          {
-            id: generateId(),
-            type: mem.type,
-            content: mem.content,
-            importance: mem.importance,
-            createdAt: new Date().toISOString(),
-            day: playerStateRef.current.day,
-            chapter: playerStateRef.current.chapter,
-            messageIndex: messagesRef.current.filter((m) => m.role !== 'system')
-              .length
-          }
-        ]
-      })
-    },
-    onStateChanges: (changes: Partial<PlayerState>) => {
-      setPlayerState((prev) => {
-        const newDay = changes.day != null ? changes.day : prev.day
-        if (newDay !== prev.day) {
-          setSelectedDay(newDay)
-        }
-        return {
-          ...prev,
-          hp:
-            changes.hp != null
-              ? Math.max(0, Math.min(prev.maxHp, changes.hp))
-              : prev.hp,
-          mp:
-            changes.mp != null
-              ? Math.max(0, Math.min(prev.maxMp, changes.mp))
-              : prev.mp,
-          gold: changes.gold != null ? Math.max(0, changes.gold) : prev.gold,
-          location: changes.location ?? prev.location,
-          chapter: changes.chapter ?? prev.chapter,
-          day: newDay,
-          time: changes.time ?? prev.time
-        }
-      })
-    },
-    onAffectionChanges: (changes: Record<string, number>) => {
-      setRelations((prev) =>
-        prev.map((r) => {
-          const change = changes[r.characterId]
-          if (change) {
-            const newAffection = Math.max(
-              0,
-              Math.min(100, r.affection + change)
-            )
-            return {
-              ...r,
-              affection: newAffection,
-              stage: getAffectionStage(newAffection)
-            }
-          }
-          return r
-        })
       )
     },
     onAffectionReason: (reason: string) => {
       // C3 好感度即时反馈：浮动提示（4 秒自动消失）
-      setAffectionToast(`💫 ${reason}`)
-    },
-    onHarmonyChange: (change: number) => {
-      setHarmony((prev) => Math.max(0, Math.min(100, prev + change)))
-    },
-    onNewItems: (items: { id: string; name: string }[]) => {
-      setInventory((prev) => {
-        const updated = [...prev]
-        for (const item of items) {
-          const idx = updated.findIndex((i) => i.itemId === item.id)
-          if (idx !== -1) {
-            updated[idx] = {
-              ...updated[idx],
-              quantity: updated[idx].quantity + 1
-            }
-          } else {
-            updated.push({ itemId: item.id, itemName: item.name, quantity: 1 })
-          }
-        }
-        return updated
-      })
+      pushToast(`💫 ${reason}`)
     },
     onMessage: (msg: Message) => {
       setMessages((prev) => [
         ...prev,
         {
           ...msg,
-          day: playerStateRef.current.day,
-          chapter: playerStateRef.current.chapter
+          id: msg.id ?? generateId(),
+          day: msg.day ?? playerStateRef.current.day,
+          chapter: msg.chapter ?? playerStateRef.current.chapter
         }
       ])
     },
@@ -231,6 +191,7 @@ export default function GamePage() {
         ...prev,
         {
           ...msg,
+          id: generateId(),
           day: playerStateRef.current.day,
           chapter: playerStateRef.current.chapter
         }
@@ -248,17 +209,19 @@ export default function GamePage() {
 
   const { sendMessage, stop } = useStreamChat(streamCallbacks.current)
 
-  // C3 好感度浮动提示自动消失
+  // 本地模型 prefill 可能很慢：等待首 token 时显示已等待秒数
+  const isWaitingFirstToken = isLoading && !currentStreamContent
   useEffect(() => {
-    if (!affectionToast) return
-    const timer = setTimeout(() => setAffectionToast(null), 4000)
-    return () => clearTimeout(timer)
-  }, [affectionToast])
+    if (!isWaitingFirstToken) return
+    const timer = setInterval(() => setThinkingSeconds((s) => s + 1), 1000)
+    return () => clearInterval(timer)
+  }, [isWaitingFirstToken])
 
-  useEffect(() => {
+  const loadConfig = useCallback(() => {
     fetch('/api/config')
       .then((r) => r.json())
       .then((cfg) => {
+        setConfigError(null)
         setCharacterEmoji(cfg.characterEmoji || {})
         setAffectionStages(cfg.affectionStages || [])
         setCharacters(cfg.characters || {})
@@ -276,12 +239,17 @@ export default function GamePage() {
       })
       .catch((error) => {
         console.error('[config] 故事配置加载失败:', error)
+        setConfigError('故事配置加载失败')
         setStoryConfig((prev) => ({
           ...prev,
           title: '配置加载失败',
           loadingText: '加载失败，请刷新重试'
         }))
       })
+  }, [])
+
+  useEffect(() => {
+    loadConfig()
 
     const params = new URLSearchParams(window.location.search)
     const loadId = params.get('load')
@@ -325,6 +293,7 @@ export default function GamePage() {
         setEndingCount(data.unlockedEndings?.length ?? 0)
       })
       .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function applySaveData(save: SaveData) {
@@ -456,6 +425,7 @@ export default function GamePage() {
       const reason = err instanceof Error ? err.message : '未知错误'
       setMessages([
         {
+          id: generateId(),
           role: 'assistant',
           content: `创建存档失败：${reason}\n\n请检查服务端日志后重新开始游戏。`,
           day: 1
@@ -493,8 +463,11 @@ export default function GamePage() {
   // C1 重新生成：移除最后一轮后重掷叙述与选项（状态以首次生成为准）
   const handleRegenerate = useCallback(() => {
     if (!saveId || isStreaming) return
-    const lastUser = [...messages].reverse().find((m) => m.role === 'user')
-    if (!lastUser) return
+    const lastUserIdx = messages.map((m) => m.role).lastIndexOf('user')
+    if (lastUserIdx === -1) return
+    const lastUser = messages[lastUserIdx]
+    // 与服务端 popLastTurn 对齐：界面同步移除最后一轮，避免出现两条 assistant
+    setMessages(messages.slice(0, lastUserIdx))
     setChoices([])
     sendMessage(saveId, lastUser.content, undefined, { regenerate: true })
   }, [saveId, isStreaming, messages, sendMessage])
@@ -548,6 +521,7 @@ export default function GamePage() {
       setMessages((prev) => [
         ...prev,
         {
+          id: generateId(),
           role: 'user',
           content: choice.text,
           day: playerState.day,
@@ -573,6 +547,7 @@ export default function GamePage() {
       setMessages((prev) => [
         ...prev,
         {
+          id: generateId(),
           role: 'user',
           content: msg,
           day: playerState.day,
@@ -605,6 +580,17 @@ export default function GamePage() {
           onLoadSave={loadSave}
           onDeleteSave={setDeleteTarget}
         />
+        {configError && (
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2 rounded-full bg-zinc-900/95 border border-zinc-700/60 text-xs text-zinc-200">
+            <span>{configError}</span>
+            <button
+              type="button"
+              onClick={loadConfig}
+              className="text-primary hover:underline">
+              重试
+            </button>
+          </div>
+        )}
         <DeleteConfirmDialog
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
@@ -615,12 +601,13 @@ export default function GamePage() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-transparent">
+    <div className="flex flex-col h-[100dvh] bg-transparent">
       <header className="flex items-center justify-between border-b border-zinc-800 bg-zinc-950/95 px-4 py-2">
         <div className="flex items-center gap-2">
           <Button
             variant="ghost"
             size="icon"
+            aria-label="打开侧边栏"
             className="h-8 w-8 text-zinc-500"
             onClick={() => setShowSidebar(!showSidebar)}>
             <Menu className="size-4" />
@@ -633,27 +620,21 @@ export default function GamePage() {
           <Button
             variant="ghost"
             size="sm"
+            aria-label="重新生成"
             className="h-8 text-xs text-zinc-500"
             onClick={handleRegenerate}
             disabled={isStreaming || messages.length === 0}>
-            <RefreshCw className="size-3.5 mr-1" />
-            重新生成
+            <RefreshCw className="size-3.5 sm:mr-1" />
+            <span className="hidden sm:inline">重新生成</span>
           </Button>
           <Button
             variant="ghost"
             size="sm"
+            aria-label="导出故事日志"
             className="h-8 text-xs text-zinc-500"
             onClick={handleExport}>
-            <Download className="size-3.5 mr-1" />
-            导出
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 text-xs text-zinc-500"
-            onClick={() => setShowSaveDialog(true)}>
-            <Save className="size-3.5 mr-1" />
-            存档
+            <Download className="size-3.5 sm:mr-1" />
+            <span className="hidden sm:inline">导出</span>
           </Button>
         </div>
       </header>
@@ -706,7 +687,7 @@ export default function GamePage() {
                         style={{ animationDelay: '400ms' }}
                       />
                     </span>
-                    思考中
+                    思考中{thinkingSeconds > 0 ? ` · ${thinkingSeconds}s` : ''}
                   </span>
                 </div>
               )}
@@ -751,13 +732,14 @@ export default function GamePage() {
               setMessages((prev) => [
                 ...prev,
                 {
+                  id: generateId(),
                   role: 'assistant',
                   content: data.giftMessage,
                   day: playerStateRef.current.day,
                   chapter: playerStateRef.current.chapter
                 }
               ])
-              setAffectionToast(
+              pushToast(
                 `🎁 ${data.giftMessage}（好感 +${data.affectionChange}）`
               )
             } catch (error) {
@@ -782,27 +764,6 @@ export default function GamePage() {
 
       {debugEnabled && <DebugPanel data={debugData} />}
 
-      <Dialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
-        <DialogContent className="bg-zinc-950 border-zinc-800 text-zinc-100 max-w-sm">
-          <DialogHeader>
-            <DialogTitle>快速存档</DialogTitle>
-            <DialogDescription className="text-zinc-500">
-              当前进度已自动保存
-            </DialogDescription>
-          </DialogHeader>
-          <div className="text-sm text-zinc-400 space-y-1">
-            <p>玩家：{playerState.playerName}</p>
-            <p>位置：{playerState.location}</p>
-            <p>
-              第{playerState.day}日 - {playerState.time}
-            </p>
-          </div>
-          <Button onClick={() => setShowSaveDialog(false)} className="w-full">
-            确认
-          </Button>
-        </DialogContent>
-      </Dialog>
-
       <DeleteConfirmDialog
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
@@ -810,9 +771,15 @@ export default function GamePage() {
       />
 
       {/* C3 好感度/赠送即时反馈 */}
-      {affectionToast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900/95 border border-zinc-700/60 text-xs text-zinc-200 shadow-[0_4px_16px_rgba(0,0,0,0.4)] animate-message-enter max-w-[80vw] truncate">
-          {affectionToast}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 flex flex-col-reverse items-center gap-2 pointer-events-none">
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className="px-4 py-2 rounded-full bg-zinc-900/95 border border-zinc-700/60 text-xs text-zinc-200 shadow-[0_4px_16px_rgba(0,0,0,0.4)] animate-message-enter max-w-[80vw] truncate">
+              {toast.text}
+            </div>
+          ))}
         </div>
       )}
     </div>

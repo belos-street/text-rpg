@@ -9,8 +9,9 @@ interface StatusBarProps {
 }
 
 export function StatusBar({ state }: StatusBarProps) {
-  const hpPercent = (state.hp / state.maxHp) * 100
-  const mpPercent = (state.mp / state.maxMp) * 100
+  // maxHp/maxMp 为 0（读档前）时避免 NaN%
+  const hpPercent = state.maxHp > 0 ? (state.hp / state.maxHp) * 100 : 0
+  const mpPercent = state.maxMp > 0 ? (state.mp / state.maxMp) * 100 : 0
   const isNight = state.time?.includes('夜晚') || state.time?.includes('深夜')
 
   return (

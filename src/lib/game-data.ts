@@ -315,9 +315,19 @@ export function loadCombatTable(): string {
   return readMdFile(path.join(GAME_DATA_DIR, '09_判定数值表', 'combat.md'))
 }
 
+const STORY_CONFIG_PATH = path.join(GAME_DATA_DIR, '00_故事配置', 'config.json')
+
+/** config.json 的 mtime：供依赖配置的缓存（如结构化输出 JSON Schema）判断是否失效 */
+export function storyConfigMtime(): number {
+  try {
+    return fs.statSync(STORY_CONFIG_PATH).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
 export function loadStoryConfig(): StoryConfig {
-  const configPath = path.join(GAME_DATA_DIR, '00_故事配置', 'config.json')
-  const raw = readMdFile(configPath)
+  const raw = readMdFile(STORY_CONFIG_PATH)
   if (raw) {
     try {
       return JSON.parse(raw) as StoryConfig

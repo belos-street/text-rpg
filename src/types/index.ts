@@ -60,6 +60,8 @@ export interface GameUpdate {
 }
 
 export interface Message {
+  /** 稳定 id：读档时为 conversations.seq，新增消息由前端生成（React key / 记忆跳转依赖它） */
+  id?: string
   role: 'user' | 'assistant' | 'system'
   content: string
   day?: number
