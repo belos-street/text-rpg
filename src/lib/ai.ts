@@ -141,7 +141,19 @@ export function getGameUpdateJsonSchema(): Record<string, unknown> {
       narration: { type: 'string' },
       choices: {
         type: 'array',
-        items: stringObject(['id', 'text']),
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            text: { type: 'string' },
+            tone: {
+              type: 'string',
+              enum: ['act', 'care', 'heart', 'probe']
+            }
+          },
+          required: ['id', 'text', 'tone'],
+          additionalProperties: false
+        },
         minItems: 2,
         maxItems: 4
       },

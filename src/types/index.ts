@@ -11,9 +11,13 @@ export interface PlayerState {
   time: string
 }
 
+export type ActionTone = 'act' | 'care' | 'heart' | 'probe'
+
 export interface Choice {
   id: string
   text: string
+  /** 行动倾向：主动 / 谨慎 / 情感 / 试探（缺失时按 act 处理） */
+  tone?: ActionTone
 }
 
 export interface SceneInfo {

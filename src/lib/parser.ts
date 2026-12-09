@@ -68,6 +68,22 @@ export function parseGameUpdate(text: string): ParsedGameUpdate | null {
   return hasSignal ? data : null
 }
 
+/**
+ * 叙述质量体检：只返回问题描述供日志观察，不修改内容。
+ * 模型会偶发"提前闭合 JSON 字符串"，导致叙述断在半句、选项却已完整，
+ * 玩家看起来就是"选项和内容不相关"——留下信号才能判断发生频率。
+ */
+export function inspectNarration(narration: string): string | null {
+  const text = narration.trim()
+  if (text === '') return '叙述为空'
+  if (!/[。！？…”」』.!?"']$/.test(text)) return '叙述未以完整句子结尾'
+  const letters = text.match(/[A-Za-z]/g)?.length ?? 0
+  if (letters > 0 && letters / text.length > 0.03) {
+    return `叙述混入英文（${letters} 个字母）`
+  }
+  return null
+}
+
 function unescapeJsonFragment(fragment: string): string {
   let out = ''
   for (let i = 0; i < fragment.length; i++) {

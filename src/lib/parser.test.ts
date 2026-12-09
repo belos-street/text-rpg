@@ -3,7 +3,8 @@ import {
   parseGameUpdate,
   extractNarration,
   extractChoices,
-  narrationPreview
+  narrationPreview,
+  inspectNarration
 } from './parser'
 
 const validUpdate = {
@@ -109,6 +110,65 @@ describe('parseGameUpdate', () => {
     expect(parseGameUpdate('这是一段没有格式化输出的文字。')).toBeNull()
   })
 
+  test('同义改写的选项被合并（只保留一个）', () => {
+    const json = JSON.stringify({
+      type: 'game_update',
+      narration: '她看着我。',
+      choices: [
+        { id: 'A', text: '轻声说：「你的名字真好听。」' },
+        { id: 'B', text: '轻声说：你的名字真好听' },
+        { id: 'C', text: '转身离开' }
+      ]
+    })
+    const choices = parseGameUpdate(json)?.choices ?? []
+    expect(choices).toHaveLength(2)
+    expect(choices[0].text).toContain('你的名字真好听')
+    expect(choices[1].text).toBe('转身离开')
+  })
+
+  test('占位选项被剔除，ID 重排为 A/B', () => {
+    const json = JSON.stringify({
+      type: 'game_update',
+      narration: '她看着我。',
+      choices: [
+        { id: 'A', text: '自由输入' },
+        { id: 'B', text: '点头示意' },
+        { id: 'C', text: '开口询问' }
+      ]
+    })
+    const choices = parseGameUpdate(json)?.choices ?? []
+    expect(choices.map((c) => c.text)).toEqual(['点头示意', '开口询问'])
+    expect(choices.map((c) => c.id)).toEqual(['A', 'B'])
+  })
+
+  test('超过 4 个选项时截断并重排 ID', () => {
+    const json = JSON.stringify({
+      type: 'game_update',
+      narration: '她看着我。',
+      choices: ['走', '留', '问', '笑', '哭'].map((t, i) => ({
+        id: String.fromCharCode(69 + i),
+        text: `选择${t}`
+      }))
+    })
+    const choices = parseGameUpdate(json)?.choices ?? []
+    expect(choices).toHaveLength(4)
+    expect(choices.map((c) => c.id)).toEqual(['A', 'B', 'C', 'D'])
+  })
+
+  test('tone 保留合法值，非法值回退为 act', () => {
+    const json = JSON.stringify({
+      type: 'game_update',
+      narration: '她看了你一眼。',
+      choices: [
+        { id: 'A', text: '上前一步', tone: 'heart' },
+        { id: 'B', text: '退后观察', tone: 'bogus' }
+      ]
+    })
+    const choices = parseGameUpdate(json)?.choices ?? []
+    expect(choices[0].tone).toBe('heart')
+    expect(choices[1].tone).toBe('act')
+  })
+
   test('与 game_update 无关的 JSON 返回 null', () => {
     expect(parseGameUpdate('{"foo": "bar"}')).toBeNull()
   })
@@ -118,6 +178,26 @@ describe('parseGameUpdate', () => {
       JSON.stringify(validUpdate) + '\n{"other": 1}'
     )
     expect(parsed?.narration).toContain('我睁开眼睛')
+  })
+})
+
+describe('inspectNarration', () => {
+  test('完整句子返回 null', () => {
+    expect(inspectNarration('她抬起头，看了我一眼。')).toBeNull()
+    expect(inspectNarration('「你来了。」')).toBeNull()
+  })
+
+  test('半句结尾被识别（模型提前闭合 JSON）', () => {
+    expect(inspectNarration('她摸出那张布签，在')).toBe('叙述未以完整句子结尾')
+  })
+
+  test('空叙述被识别', () => {
+    expect(inspectNarration('   ')).toBe('叙述为空')
+  })
+
+  test('混入英文被识别', () => {
+    const text = '灯笼晃了晃。' + 'lantern light catches the silver thread. '
+    expect(inspectNarration(text)).toContain('混入英文')
   })
 })
 

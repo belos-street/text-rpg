@@ -16,7 +16,11 @@ import {
 } from '@/lib/storage'
 import { summarizeSaveIfStale } from '@/lib/summary'
 import { loadStoryConfig } from '@/lib/game-data'
-import { parseGameUpdate, narrationPreview } from '@/lib/parser'
+import {
+  parseGameUpdate,
+  narrationPreview,
+  inspectNarration
+} from '@/lib/parser'
 import { chatRequestSchema } from '@/lib/schema'
 import { unlockEnding } from '@/lib/global-progress'
 import type { ParsedGameUpdate } from '@/lib/schema'
@@ -199,6 +203,15 @@ export async function POST(req: NextRequest) {
           if (!parseAttempted && balance.isClosed) {
             parseAttempted = true
             parsed = parseGameUpdate(fullContent)
+            if (parsed) {
+              const issue = inspectNarration(parsed.narration)
+              if (issue) console.warn(`[chat] 叙述质量：${issue}`)
+              if (parsed.choices.length < 2) {
+                console.warn(
+                  `[chat] 选项不足：仅 ${parsed.choices.length} 个（清洗后）`
+                )
+              }
+            }
           }
 
           // 增量叙述：只发新增片段（服务端保证拼接后等于当前预览），
@@ -241,6 +254,12 @@ export async function POST(req: NextRequest) {
         // 空 assistant 消息入库会污染历史并误导后续回合
         const msgs: Message[] = [userMsg]
         if (fullContent.trim()) {
+          // 解析失败会退化成纯文本入库——本回合没有选项，留下信号便于排查模型稳定性
+          if (!parsed) {
+            console.warn(
+              `[chat] 结构化解析失败，按纯文本存储（${fullContent.length} 字，本回合无选项）`
+            )
+          }
           const assistantMsg: Message = {
             role: 'assistant',
             content: fullContent,
