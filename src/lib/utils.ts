@@ -5,6 +5,18 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** 时段 → emoji：故事配置里的 time 是自由文本，按关键词匹配，未知时段回退 🕰️ */
+export function timeEmoji(time?: string): string {
+  if (!time) return '🕰️'
+  if (time.includes('清晨')) return '🌅'
+  if (time.includes('上午')) return '🌤️'
+  if (time.includes('中午')) return '☀️'
+  if (time.includes('下午')) return '🌇'
+  if (time.includes('黄昏')) return '🌆'
+  if (time.includes('夜') || time.includes('凌晨')) return '🌙'
+  return '🕰️'
+}
+
 export function generateId(): string {
   try {
     const arr = new Uint8Array(10)

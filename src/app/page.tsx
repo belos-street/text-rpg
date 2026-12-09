@@ -1,8 +1,9 @@
 'use client'
 
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
-import { Menu, RefreshCw, Download } from 'lucide-react'
-import { StatusBar } from '@/components/game/status-bar'
+import { Menu, RefreshCw, Download, ChevronLeft } from 'lucide-react'
+import { SceneBoard } from '@/components/game/scene-board'
+import { StatusRail } from '@/components/game/status-rail'
 import { ChatPanel } from '@/components/game/chat-panel'
 import { ChoicePanel } from '@/components/game/choice-panel'
 import { DebugPanel } from '@/components/game/debug-panel'
@@ -17,7 +18,7 @@ import {
   parseGameUpdate,
   narrationPreview
 } from '@/lib/parser'
-import { generateId } from '@/lib/utils'
+import { generateId, timeEmoji } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import type {
   PlayerState,
@@ -123,6 +124,17 @@ export default function GamePage() {
     () => messages.filter((m) => m.role !== 'system'),
     [messages]
   )
+
+  // 场景板"在场角色"：取最近一条声明了 presentCharacters 的 assistant 消息
+  const presentIds = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (m.role === 'assistant' && m.presentCharacters?.length) {
+        return m.presentCharacters
+      }
+    }
+    return undefined
+  }, [messages])
 
   const streamCallbacks = useRef({
     onStreamStart: () => {
@@ -564,6 +576,28 @@ export default function GamePage() {
     stop()
   }, [stop])
 
+  // 返回存档选择：清空当前会话状态并刷新存档列表，避免只能刷新页面
+  const handleBackToTitle = useCallback(() => {
+    if (isStreaming) return
+    setShowTitleScreen(true)
+    setShowNewGame(false)
+    setGameStarted(false)
+    gameStartedRef.current = false
+    setMessages([])
+    setChoices([])
+    setCurrentStreamContent('')
+    setSelectedDay(1)
+    setSaveId(null)
+    setSavesLoading(true)
+    fetch('/api/saves')
+      .then((r) => r.json())
+      .then((data) => {
+        setSaves(data.saves || [])
+        setSavesLoading(false)
+      })
+      .catch(() => setSavesLoading(false))
+  }, [isStreaming])
+
   if (showTitleScreen) {
     return (
       <>
@@ -606,15 +640,29 @@ export default function GamePage() {
         <div className="flex items-center gap-2">
           <Button
             variant="ghost"
+            size="sm"
+            aria-label="返回存档选择"
+            className="h-8 text-xs text-zinc-500"
+            onClick={handleBackToTitle}
+            disabled={isStreaming}>
+            <ChevronLeft className="size-3.5 sm:mr-1" />
+            <span className="hidden sm:inline">存档</span>
+          </Button>
+          <Button
+            variant="ghost"
             size="icon"
             aria-label="打开侧边栏"
             className="h-8 w-8 text-zinc-500"
             onClick={() => setShowSidebar(!showSidebar)}>
             <Menu className="size-4" />
           </Button>
-          <h1 className="text-sm font-medium text-zinc-300 hidden sm:block">
+          <h1 className="hidden sm:block text-sm font-medium text-zinc-300">
             {storyConfig.title}
           </h1>
+          <span className="hidden md:block text-[10px] font-mono text-zinc-600 truncate max-w-[220px]">
+            {timeEmoji(playerState.time)} {playerState.chapter} · 第
+            {playerState.day}天 · {playerState.time}
+          </span>
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -639,9 +687,14 @@ export default function GamePage() {
         </div>
       </header>
 
-      <StatusBar state={playerState} />
-
       <div className="flex flex-1 overflow-hidden">
+        <SceneBoard
+          state={playerState}
+          relations={relations}
+          presentIds={presentIds}
+          characterEmoji={characterEmoji}
+          affectionStages={affectionStages}
+        />
         <div className="flex flex-col flex-1 min-w-0">
           {isLoading && !currentStreamContent && messages.length === 0 ? (
             <div className="flex-1 flex items-center justify-center">
@@ -705,6 +758,13 @@ export default function GamePage() {
             placeholder="输入你的行动……也可以自由输入任何内容"
           />
         </div>
+        <StatusRail
+          state={playerState}
+          relations={relations}
+          memories={memories}
+          affectionStages={affectionStages}
+          onOpenArchive={() => setShowSidebar(true)}
+        />
         <Sidebar
           relations={relations}
           inventory={inventory}

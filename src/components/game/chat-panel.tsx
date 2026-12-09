@@ -86,17 +86,17 @@ const MessageRow = memo(function MessageRow({
         <AvatarRail mentioned={mentioned} characterEmoji={characterEmoji} />
       )}
       <div
-        className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+        className={`${
           msg.role === 'user'
-            ? 'bg-primary/20 text-primary-foreground rounded-br-md shadow-[0_0_0_1px_rgba(94,106,210,0.2),0_2px_8px_rgba(0,0,0,0.3)]'
-            : 'bg-zinc-800/50 text-zinc-100 rounded-bl-md border border-zinc-700/50 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3)]'
+            ? 'max-w-[85%] rounded-xl rounded-br-sm px-3.5 py-2.5 bg-amber-500/10 border border-amber-500/20 text-zinc-100'
+            : 'max-w-none border-l-2 border-amber-500/20 pl-4 py-0.5'
         }`}>
         {msg.role === 'user' ? (
-          <p className="whitespace-pre-wrap text-narrative text-zinc-100">
-            <span className="inline-flex items-start gap-1.5">
-              <span className="shrink-0 text-base leading-relaxed">🧑</span>
-              <span>{msg.content}</span>
+          <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-amber-50">
+            <span className="mr-1.5 font-mono text-[10px] tracking-wider text-amber-400/70">
+              你
             </span>
+            {msg.content}
           </p>
         ) : (
           <NarrativeText text={msg.content} characterEmoji={characterEmoji} />
@@ -289,13 +289,13 @@ export function ChatPanel({
                   mentioned={streamingMentioned}
                   characterEmoji={characterEmoji}
                 />
-                <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-zinc-700/50 bg-zinc-800/50 px-4 py-3 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3)]">
+                <div className="max-w-none border-l-2 border-amber-500/20 pl-4 py-0.5">
                   <span className="whitespace-pre-wrap text-narrative">
                     <NarrativeText
                       text={currentStreamContent}
                       characterEmoji={characterEmoji}
                     />
-                    <span className="inline-block w-1.5 h-4 bg-primary/70 ml-0.5 animate-stream-cursor" />
+                    <span className="inline-block w-1.5 h-4 bg-amber-400/70 ml-0.5 animate-stream-cursor" />
                   </span>
                 </div>
               </div>

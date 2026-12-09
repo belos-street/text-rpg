@@ -79,6 +79,8 @@ export function InputPanel({
       <form onSubmit={handleSubmit} className="max-w-3xl mx-auto flex gap-2">
         <textarea
           ref={textareaRef}
+          id="action-input"
+          name="action"
           rows={1}
           value={input}
           onChange={(e) => setInput(e.target.value)}
