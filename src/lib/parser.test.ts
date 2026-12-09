@@ -199,6 +199,20 @@ describe('inspectNarration', () => {
     const text = '灯笼晃了晃。' + 'lantern light catches the silver thread. '
     expect(inspectNarration(text)).toContain('混入英文')
   })
+
+  test('「不是」句式密度过高被识别', () => {
+    const text =
+      '他不是在笑，她也不是。这不是玩笑，更不是安慰。' +
+      '那不是她的错，也不是他的错。不是害怕，只是担心。'.repeat(12) +
+      '她把药箱扣好，转身走向门口。'
+    expect(inspectNarration(text)).toContain('「不是」句式重复')
+  })
+
+  test('偶尔使用「不是」不告警', () => {
+    expect(
+      inspectNarration('「我不是在笑。」她低下头，把药箱扣好。')
+    ).toBeNull()
+  })
 })
 
 describe('extractNarration', () => {

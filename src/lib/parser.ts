@@ -78,8 +78,11 @@ export function inspectNarration(narration: string): string | null {
   if (text === '') return '叙述为空'
   if (!/[。！？…”」』.!?"']$/.test(text)) return '叙述未以完整句子结尾'
   const letters = text.match(/[A-Za-z]/g)?.length ?? 0
-  if (letters > 0 && letters / text.length > 0.03) {
-    return `叙述混入英文（${letters} 个字母）`
+  if (letters >= 8) return `叙述混入英文（${letters} 个字母）`
+  const bushi = text.match(/不是/g)?.length ?? 0
+  const density = (bushi / Math.max(text.length, 1)) * 1000
+  if (text.length >= 300 && bushi >= 3 && density > 8) {
+    return `「不是」句式重复 ${bushi} 次（每千字 ${density.toFixed(1)}）`
   }
   return null
 }

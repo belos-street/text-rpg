@@ -28,6 +28,20 @@ function getContextLength(): number | undefined {
   return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
+/** 频次惩罚：抑制同句式与词汇在单回合内反复出现（"不是……而是" 是最明显的一类） */
+function getFrequencyPenalty(): number {
+  const value = Number(process.env.AI_FREQUENCY_PENALTY)
+  return process.env.AI_FREQUENCY_PENALTY && Number.isFinite(value)
+    ? value
+    : 0.4
+}
+
+/** 存在惩罚：鼓励引入新信息，降低整段复述上一回合的概率 */
+function getPresencePenalty(): number {
+  const value = Number(process.env.AI_PRESENCE_PENALTY)
+  return process.env.AI_PRESENCE_PENALTY && Number.isFinite(value) ? value : 0.2
+}
+
 function getReasoningEffort():
   | 'none'
   | 'minimal'
@@ -235,6 +249,8 @@ async function openStream(
     stream: true as const,
     temperature: getTemperature(),
     max_tokens: getMaxTokens(),
+    frequency_penalty: getFrequencyPenalty(),
+    presence_penalty: getPresencePenalty(),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(contextLength ? { context_length: contextLength } : {}),
     ...(options.structured
