@@ -1,10 +1,10 @@
 'use client'
 
-import { Play, MapPin, Calendar, Heart } from 'lucide-react'
+import { Play, Trash2, ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { timeEmoji } from '@/lib/utils'
 import type { SaveMeta } from '@/types'
 
 interface StoryConfig {
@@ -26,6 +26,7 @@ interface TitleScreenProps {
   onDeleteSave: (id: string) => void
 }
 
+/** 首页：与游戏内一致的石板灰 + 琥珀色体系，把存档列表当成"行动面板"来读 */
 export function TitleScreen({
   storyConfig,
   saves,
@@ -39,125 +40,156 @@ export function TitleScreen({
   onLoadSave,
   onDeleteSave
 }: TitleScreenProps) {
-  return (
-    <>
-      <div className="relative flex flex-col items-start md:items-center justify-start md:justify-center min-h-screen bg-transparent px-4 py-8 md:py-0 overflow-y-auto">
-        <div className="pointer-events-none absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] rounded-full bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent blur-[120px] animate-glow-float" />
-        <div className="relative max-w-md w-full space-y-6 text-center mx-auto">
-          <div className="space-y-3">
-            <h1 className="text-4xl font-bold text-zinc-100 tracking-tight">
-              {storyConfig.title}
-            </h1>
-            <p className="text-sm text-zinc-500">{storyConfig.subtitle}</p>
-            {endingCount != null && endingCount > 0 && (
-              <p className="text-xs text-amber-400/80">
-                🏆 结局图鉴 · 已解锁 {endingCount} 个结局
-              </p>
-            )}
-          </div>
+  const panelClass =
+    'rounded-xl border border-zinc-800 bg-[#0c1117]/80 backdrop-blur'
 
+  const newGameForm = (
+    <div className={`${panelClass} space-y-3 p-5`}>
+      <p className="font-mono text-[10px] tracking-[0.18em] text-zinc-500">
+        新的冒险
+      </p>
+      <Input
+        id="player-name"
+        name="playerName"
+        placeholder="输入你的名字……"
+        value={nameInput}
+        onChange={(e) => onNameInputChange(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && onStartNewGame()}
+        className="h-11 border-zinc-700 bg-zinc-900/60 text-center text-base text-zinc-100 placeholder:text-zinc-600 focus-visible:border-amber-500/50 focus-visible:ring-amber-500/20"
+      />
+      <Button
+        onClick={onStartNewGame}
+        disabled={!nameInput.trim()}
+        className="h-11 w-full bg-amber-500 text-[13px] font-medium text-zinc-950 hover:bg-amber-400">
+        <Play className="mr-2 size-4 fill-current" />
+        开始新的冒险
+      </Button>
+      {saves.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onShowNewGame(false)}
+          className="flex w-full items-center justify-center gap-1 text-xs text-zinc-500 transition-colors hover:text-zinc-300">
+          <ChevronLeft className="size-3.5" />
+          返回存档列表
+        </button>
+      )}
+    </div>
+  )
+
+  return (
+    <div className="relative min-h-[100dvh] overflow-y-auto bg-[#080a0d]">
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 opacity-40"
+        style={{
+          backgroundImage:
+            'linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)',
+          backgroundSize: '32px 32px'
+        }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none fixed -top-40 left-1/2 h-[560px] w-[560px] -translate-x-1/2 rounded-full bg-amber-500/10 blur-[140px]"
+      />
+
+      <div className="relative mx-auto flex min-h-[100dvh] w-full max-w-2xl flex-col justify-center px-6 py-14">
+        <p className="font-mono text-[10px] tracking-[0.24em] text-amber-400/70">
+          TEXT RPG · SAVE SELECT
+        </p>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-zinc-100 md:text-4xl">
+          {storyConfig.title}
+        </h1>
+        <p className="mt-2 text-sm text-zinc-500">{storyConfig.subtitle}</p>
+        {endingCount != null && endingCount > 0 && (
+          <div className="mt-4 inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-3 py-1 font-mono text-[10px] text-amber-300/90">
+            🏆 结局图鉴 · 已解锁 {endingCount}
+          </div>
+        )}
+
+        <div className="mt-10 space-y-6">
           {showNewGame ? (
-            <div className="border border-zinc-800 rounded-2xl bg-zinc-900/50 backdrop-blur p-8 space-y-4 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3),0_8px_32px_rgba(0,0,0,0.2)]">
-              <Input
-                placeholder="输入你的名字……"
-                value={nameInput}
-                onChange={(e) => onNameInputChange(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && onStartNewGame()}
-                className="h-11 text-center text-lg border-zinc-700 bg-zinc-800/50 text-zinc-100 placeholder:text-zinc-600"
-              />
-              <Button
-                onClick={onStartNewGame}
-                disabled={!nameInput.trim()}
-                className="w-full h-11 text-base">
-                <Play className="size-4 mr-2" />
-                开始新的冒险
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => onShowNewGame(false)}
-                className="w-full text-zinc-500 hover:text-zinc-300">
-                返回
-              </Button>
-            </div>
+            newGameForm
           ) : saves.length > 0 ? (
             <>
-              <div className="border border-zinc-800 rounded-2xl bg-zinc-900/50 backdrop-blur p-6 space-y-3 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3),0_8px_32px_rgba(0,0,0,0.2)]">
-                <Button
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
                   onClick={() => onShowNewGame(true)}
-                  className="w-full h-11 text-base">
-                  <Play className="size-4 mr-2" />
+                  className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/15">
+                  <Play className="size-3.5 fill-current" />
                   新的冒险
-                </Button>
+                </button>
+                <span className="font-mono text-[10px] tracking-[0.18em] text-zinc-600">
+                  继续游戏 · {saves.length}
+                </span>
               </div>
-              <div className="text-left">
-                <p className="text-xs text-zinc-500 mb-3 font-medium uppercase tracking-wider px-1">
-                  继续游戏
-                </p>
-                <ScrollArea className="max-h-[55vh] md:max-h-[320px]">
-                  <div className="space-y-2">
-                    {saves.map((save) => (
-                      <div key={save.id} className="flex items-center gap-2">
-                        <button
-                          onClick={() => onLoadSave(save.id)}
-                          className="flex-1 text-left border border-zinc-800 rounded-xl bg-zinc-900/50 p-4 hover:bg-zinc-800/50 transition-colors cursor-pointer shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3)]">
-                          <div className="flex items-center justify-between mb-1.5">
-                            <span className="text-sm font-medium text-zinc-200">
-                              {save.playerName}
-                            </span>
-                            <Badge className="text-xs bg-zinc-800 text-zinc-400 border-zinc-700">
-                              存档位 {save.slot}
-                            </Badge>
-                          </div>
-                          <div className="flex items-center gap-3 text-xs text-zinc-500">
-                            <span className="flex items-center gap-1">
-                              <MapPin className="size-3" />
-                              {save.location}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Calendar className="size-3" />第{save.day}日
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Heart className="size-3 text-red-400" />
-                              {save.hp}/{save.maxHp}
-                            </span>
-                          </div>
-                        </button>
-                        <button
-                          onClick={() => onDeleteSave(save.id)}
-                          className="shrink-0 size-9 flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/50 text-zinc-600 hover:text-red-400 hover:border-red-900/50 hover:bg-red-950/20 transition-colors cursor-pointer"
-                          title="删除存档">
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </ScrollArea>
-              </div>
+
+              <ScrollArea className="max-h-[52vh] md:max-h-[380px]">
+                <div className="space-y-2 pr-1">
+                  {saves.map((save) => (
+                    <div
+                      key={save.id}
+                      className="group relative flex items-stretch overflow-hidden rounded-xl border border-zinc-800 bg-[#0c1117]/80 transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#0f1620]">
+                      <span className="w-1 shrink-0 bg-zinc-800 transition-colors group-hover:bg-amber-400/70" />
+                      <button
+                        type="button"
+                        onClick={() => onLoadSave(save.id)}
+                        className="min-w-0 flex-1 px-4 py-3 text-left">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            SAVE {String(save.slot).padStart(2, '0')}
+                          </span>
+                          <span className="truncate text-sm text-zinc-100">
+                            {save.playerName}
+                          </span>
+                          <span className="ml-auto shrink-0 font-mono text-[10px] text-zinc-500">
+                            {save.chapter}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                          <span className="flex items-center gap-1">
+                            <span aria-hidden>📍</span>
+                            <span className="truncate">{save.location}</span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span aria-hidden>{timeEmoji(save.time)}</span>第{' '}
+                            {save.day} 天 · {save.time}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span aria-hidden>❤️</span>
+                            {save.hp}/{save.maxHp}
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSave(save.id)}
+                        aria-label={`删除 ${save.playerName} 的存档`}
+                        className="flex w-10 shrink-0 items-center justify-center text-zinc-600 transition-colors hover:bg-red-950/20 hover:text-red-400"
+                        title="删除存档">
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
             </>
           ) : savesLoading ? (
-            <div className="border border-zinc-800 rounded-2xl bg-zinc-900/50 backdrop-blur p-8 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3),0_8px_32px_rgba(0,0,0,0.2)]">
-              <p className="text-sm text-zinc-500">正在检查存档……</p>
+            <div className={`${panelClass} flex items-center gap-2 p-5`}>
+              <span className="size-1.5 animate-pulse rounded-full bg-amber-400" />
+              <p className="font-mono text-[11px] text-zinc-500">
+                正在检查存档……
+              </p>
             </div>
           ) : (
-            <div className="border border-zinc-800 rounded-2xl bg-zinc-900/50 backdrop-blur p-8 space-y-4 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_2px_8px_rgba(0,0,0,0.3),0_8px_32px_rgba(0,0,0,0.2)]">
-              <Input
-                placeholder="输入你的名字……"
-                value={nameInput}
-                onChange={(e) => onNameInputChange(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && onStartNewGame()}
-                className="h-11 text-center text-lg border-zinc-700 bg-zinc-800/50 text-zinc-100 placeholder:text-zinc-600"
-              />
-              <Button
-                onClick={onStartNewGame}
-                disabled={!nameInput.trim()}
-                className="w-full h-11 text-base">
-                <Play className="size-4 mr-2" />
-                开始新的冒险
-              </Button>
-            </div>
+            newGameForm
           )}
         </div>
+
+        <p className="mt-12 font-mono text-[10px] tracking-[0.14em] text-zinc-700">
+          本地运行 · 结构化叙事 · 存档自动保存
+        </p>
       </div>
-    </>
+    </div>
   )
 }
