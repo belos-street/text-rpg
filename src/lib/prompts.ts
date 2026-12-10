@@ -11,6 +11,40 @@ import type { MemoryItem, SaveData } from '@/types'
 const MEMORY_PROMPT_LIMIT = 15
 /** 其中固定保留"最新"的名额，其余按重要度补齐 */
 const MEMORY_RECENT_SHARE = 8
+/** 逐字保留的最近回合数（更早的压成一句话，减少模型模仿历史句式） */
+const RECENT_VERBATIM_TURNS = 2
+/** 参与压缩的更早回合上限 */
+const OLDER_TURNS_LIMIT = 3
+
+/** 取第一句作为该回合的事实梗概（后面多是修辞，正是被复读的部分） */
+function firstSentence(text: string, limit: number): string {
+  const first = text.split(/[。！？!?…]/)[0]?.trim() || text.trim()
+  return first.length > limit ? first.slice(0, limit) + '…' : first
+}
+
+/**
+ * 历史分层：把早期回合压成一行摘要。
+ * 逐字喂 5 段完整叙述会让 MoE 逐回合复读上一段的句式与用词
+ * （「不是」密度随回合递增就是这么来的），压缩后只保留事实不保留文风。
+ */
+function summarizeOlderTurns(
+  history: { role: string; content: string }[]
+): string {
+  const lines: string[] = []
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i]
+    if (msg.role === 'user') {
+      lines.push(`- 玩家：${firstSentence(msg.content, 30)}`)
+      continue
+    }
+    if (msg.role !== 'assistant') continue
+    const action = lines.at(-1)
+    const line = `｜后续：${firstSentence(extractNarration(msg.content), 40)}`
+    if (action?.startsWith('- 玩家')) lines[lines.length - 1] = action + line
+    else lines.push(`- （无行动）${line}`)
+  }
+  return lines.join('\n')
+}
 
 /**
  * 记忆注入选择：最新的 8 条 + 重要度最高的 7 条（去重），共 15 条。
@@ -226,9 +260,22 @@ export function buildMessages(
   const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] =
     [{ role: 'system', content: buildSystemPrompt(chapterKey) }]
 
+  let olderHistoryBlock = ''
   if (save && dialogueHistory.length > 0) {
-    // 只保留最近 10 条；assistant 历史压缩为纯叙述（原文仍在 conversations 文件里）
-    const recentHistory = dialogueHistory.slice(-10)
+    // 历史分层：最近 2 回合逐字（assistant 压缩为纯叙述），更早的回合只留事实梗概。
+    // 原文仍在 conversations 里，压缩的只是"注入提示词的形态"。
+    const recentCount = RECENT_VERBATIM_TURNS * 2
+    const recentHistory = dialogueHistory.slice(-recentCount)
+    const olderHistory = dialogueHistory.slice(
+      -(recentCount + OLDER_TURNS_LIMIT * 2),
+      -recentCount
+    )
+    if (olderHistory.length > 0) {
+      const digest = summarizeOlderTurns(olderHistory)
+      if (digest) {
+        olderHistoryBlock = `【前情提要】（更早回合的关键事实，不必复述其文风）\n${digest}\n\n`
+      }
+    }
     for (const msg of recentHistory) {
       if (msg.role === 'user' || msg.role === 'assistant') {
         messages.push({
@@ -260,7 +307,7 @@ export function buildMessages(
       : ''
 
   const stateBlock = save
-    ? `${recallBlock}【当前游戏状态】\n${loadGameContext(save)}\n\n`
+    ? `${olderHistoryBlock}${recallBlock}【当前游戏状态】\n${loadGameContext(save)}\n\n`
     : ''
 
   if (userInput) {

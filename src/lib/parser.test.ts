@@ -4,7 +4,9 @@ import {
   extractNarration,
   extractChoices,
   narrationPreview,
-  inspectNarration
+  inspectNarration,
+  normalizeNarration,
+  inspectTurnOutput
 } from './parser'
 
 const validUpdate = {
@@ -200,6 +202,21 @@ describe('inspectNarration', () => {
     expect(inspectNarration(text)).toContain('混入英文')
   })
 
+  test('单个英文单词回流也被识别（MoE 的典型形态）', () => {
+    expect(
+      inspectNarration('那是她在医案上读到 unfamiliar 的症状时才有的神情。')
+    ).toContain('混入英文')
+  })
+
+  test('元评论/拒答被识别', () => {
+    expect(inspectNarration('关于这个问题，我无法提供具体的运行方案。')).toBe(
+      '出现元评论/拒答'
+    )
+    expect(inspectNarration('关于关于关于，这是一段场景描写。')).toBe(
+      '出现元评论/拒答'
+    )
+  })
+
   test('「不是」句式密度过高被识别', () => {
     const text =
       '他不是在笑，她也不是。这不是玩笑，更不是安慰。' +
@@ -212,6 +229,59 @@ describe('inspectNarration', () => {
     expect(
       inspectNarration('「我不是在笑。」她低下头，把药箱扣好。')
     ).toBeNull()
+  })
+})
+
+describe('inspectTurnOutput', () => {
+  const ok = parseGameUpdate(JSON.stringify(validUpdate))
+
+  test('合格回合返回 null', () => {
+    expect(inspectTurnOutput(ok, JSON.stringify(validUpdate))).toBeNull()
+  })
+
+  test('解析失败与空输出都要重掷', () => {
+    expect(inspectTurnOutput(null, '{"narration":')).toBe('结构化解析失败')
+    expect(inspectTurnOutput(null, '   ')).toBe('输出为空')
+  })
+
+  test('选项不足要重掷', () => {
+    const single = parseGameUpdate(
+      JSON.stringify({
+        type: 'game_update',
+        narration: '她看了我一眼。',
+        choices: [{ id: 'A', text: '点头' }]
+      })
+    )
+    expect(inspectTurnOutput(single, '{}')).toBe('选项不足（1 个）')
+  })
+
+  test('「不是」密度只记日志不触发重掷（避免无限重试）', () => {
+    const heavy = parseGameUpdate(
+      JSON.stringify({
+        ...validUpdate,
+        narration:
+          '他不是在笑，她也不是。这不是玩笑，更不是安慰。那不是她的错。'.repeat(12)
+      })
+    )
+    expect(inspectNarration(heavy!.narration)).toContain('「不是」')
+    expect(inspectTurnOutput(heavy, '{}')).toBeNull()
+  })
+})
+
+describe('normalizeNarration', () => {
+  test('ASCII 双引号对白转为「」', () => {
+    expect(normalizeNarration('"老板，这本收不收？"他问。')).toBe(
+      '「老板，这本收不收？」他问。'
+    )
+  })
+
+  test('中文引号对白转为「」', () => {
+    expect(normalizeNarration('她说：“我不卖。”')).toBe('她说：「我不卖。」')
+  })
+
+  test('已经是「」的内容原样保留', () => {
+    const text = '【莉娅】「你终于醒了。」'
+    expect(normalizeNarration(text)).toBe(text)
   })
 })
 
@@ -232,6 +302,11 @@ describe('extractNarration', () => {
     const partial =
       '{"type": "game_update", "narration": "第一行。\\n第二行还在写'
     expect(extractNarration(partial)).toBe('第一行。\n第二行还在写')
+  })
+
+  test('转义符落在 chunk 边界时不输出孤立的反斜杠（避免预览整段重绘）', () => {
+    const partial = '{"type": "game_update", "narration": "第一行。\\'
+    expect(extractNarration(partial)).toBe('第一行。')
   })
 
   test('纯文本直接返回原文', () => {

@@ -19,7 +19,8 @@ import { loadStoryConfig } from '@/lib/game-data'
 import {
   parseGameUpdate,
   narrationPreview,
-  inspectNarration
+  inspectTurnOutput,
+  normalizeNarration
 } from '@/lib/parser'
 import { chatRequestSchema } from '@/lib/schema'
 import { unlockEnding } from '@/lib/global-progress'
@@ -188,54 +189,87 @@ export async function POST(req: NextRequest) {
 
       let fullContent = ''
       let parsed: ParsedGameUpdate | null = null
-      let parseAttempted = false
       let lastPreview = ''
-      const balance = createJsonBalanceTracker()
 
-      try {
-        for await (const chunk of streamChat(messages, req.signal)) {
-          // 玩家点了停止：立刻收手，只持久化已生成的部分（与前端展示保持一致）
-          if (req.signal.aborted) break
-          fullContent += chunk
-          balance.push(chunk)
+      // 单次生成：把增量叙述推给前端，返回本次的完整原文与解析结果。
+      // 拆成函数是为了失败时能整体重掷（前端用 narrationReset 覆盖残稿）。
+      const runAttempt = async () => {
+        let attemptContent = ''
+        let attemptParsed: ParsedGameUpdate | null = null
+        let parseAttempted = false
+        const balance = createJsonBalanceTracker()
 
-          // JSON 闭合后只解析一次：尾随 chunk 不再重复解析（避免 O(n²)）
-          if (!parseAttempted && balance.isClosed) {
-            parseAttempted = true
-            parsed = parseGameUpdate(fullContent)
-            if (parsed) {
-              const issue = inspectNarration(parsed.narration)
-              if (issue) console.warn(`[chat] 叙述质量：${issue}`)
-              if (parsed.choices.length < 2) {
-                console.warn(
-                  `[chat] 选项不足：仅 ${parsed.choices.length} 个（清洗后）`
-                )
+        try {
+          for await (const chunk of streamChat(messages, req.signal)) {
+            // 玩家点了停止：立刻收手，只持久化已生成的部分（与前端展示保持一致）
+            if (req.signal.aborted) break
+            attemptContent += chunk
+            balance.push(chunk)
+
+            // JSON 闭合后只解析一次：尾随 chunk 不再重复解析（避免 O(n²)）
+            if (!parseAttempted && balance.isClosed) {
+              parseAttempted = true
+              attemptParsed = parseGameUpdate(attemptContent)
+            }
+
+            // 增量叙述：只发新增片段（服务端保证拼接后等于当前预览），
+            // 不再每 chunk 重发全文；出现非前缀跳变时用 narrationReset 让前端整体替换
+            const preview = attemptParsed?.narration || narrationPreview(attemptContent)
+            const payload: Record<string, unknown> = {}
+            if (preview !== lastPreview) {
+              if (preview.startsWith(lastPreview)) {
+                payload.narration = preview.slice(lastPreview.length)
+              } else {
+                payload.narration = preview
+                payload.narrationReset = true
               }
+              lastPreview = preview
             }
+            if (attemptParsed?.choices?.length) {
+              payload.choices = attemptParsed.choices
+            }
+            if (Object.keys(payload).length > 0) emit(payload)
           }
+        } catch (error) {
+          if (!req.signal.aborted) {
+            emit({
+              error: error instanceof Error ? error.message : '未知错误'
+            })
+            throw error
+          }
+        }
+        return { content: attemptContent, parsed: attemptParsed }
+      }
 
-          // 增量叙述：只发新增片段（服务端保证拼接后等于当前预览），
-          // 不再每 chunk 重发全文；出现非前缀跳变时用 narrationReset 让前端整体替换
-          const preview = parsed?.narration || narrationPreview(fullContent)
-          const payload: Record<string, unknown> = {}
-          if (preview !== lastPreview) {
-            if (preview.startsWith(lastPreview)) {
-              payload.narration = preview.slice(lastPreview.length)
-            } else {
-              payload.narration = preview
-              payload.narrationReset = true
-            }
-            lastPreview = preview
-          }
-          if (parsed?.choices?.length) payload.choices = parsed.choices
-          if (Object.keys(payload).length > 0) emit(payload)
+      // 输出不合格（空/截断/元评论/英文/选项不足）时静默重掷一次：
+      // MoE 偶发在回合末闭合叙述或吐出"关于这个问题…"，重抛比把坏回合交给玩家划算
+      const MAX_ATTEMPTS = 2
+      let problem: string | null = null
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        try {
+          const result = await runAttempt()
+          fullContent = result.content
+          parsed = result.parsed
+        } catch {
+          // 传输层错误已经提示过玩家，重试无意义
+          break
         }
-      } catch (error) {
-        if (!req.signal.aborted) {
-          emit({
-            error: error instanceof Error ? error.message : '未知错误'
-          })
+        if (req.signal.aborted) break
+        problem = inspectTurnOutput(parsed, fullContent)
+        if (!problem) break
+        if (attempt < MAX_ATTEMPTS) {
+          console.warn(`[chat] 本回合输出不合格（${problem}），静默重掷一次`)
+          // 先清空前端残稿，新回合从头流式覆盖
+          emit({ narration: '', narrationReset: true })
+          lastPreview = ''
+        } else {
+          console.warn(`[chat] 重掷后仍不合格（${problem}），按现状返回`)
         }
+      }
+
+      // 引号等非规范写法在落库前统一收口，避免被下一回合当风格模仿
+      if (parsed) {
+        parsed = { ...parsed, narration: normalizeNarration(parsed.narration) }
       }
 
       const finalNarration = parsed?.narration || narrationPreview(fullContent)
@@ -262,7 +296,8 @@ export async function POST(req: NextRequest) {
           }
           const assistantMsg: Message = {
             role: 'assistant',
-            content: fullContent,
+            // 已解析时存清洗后的结构化结果，避免非规范写法回流成下一回合的风格样本
+            content: parsed ? JSON.stringify(parsed) : fullContent,
             day: save!.day,
             chapter: save!.chapter
           }

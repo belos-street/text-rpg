@@ -96,15 +96,30 @@ describe('buildMessages', () => {
     expect(last).toContain('玩家:辰')
   })
 
-  test('S3：历史窗口截断到 10 条', () => {
+  test('S3：历史分层——最近 2 回合逐字，更早压进【前情提要】', () => {
     const history: Message[] = []
     for (let i = 0; i < 30; i++) {
       history.push({ role: 'user', content: `行动${i}` })
       history.push({ role: 'assistant', content: `旁白${i}` })
     }
     const messages = buildMessages(makeSave(), '继续', history)
-    // 1 system + 10 history + 1 user
-    expect(messages.length).toBe(12)
+    // 1 system + 最近 4 条逐字历史 + 1 user
+    expect(messages.length).toBe(6)
+    const verbatim = messages.slice(1, 5).map((m) => m.content)
+    expect(verbatim).toEqual(['行动28', '旁白28', '行动29', '旁白29'])
+    const last = messages[messages.length - 1].content
+    expect(last).toContain('【前情提要】')
+    expect(last).toContain('行动25')
+    expect(last).not.toContain('行动28')
+  })
+
+  test('S3b：历史不足 2 回合时没有前情提要', () => {
+    const history: Message[] = [
+      { role: 'user', content: '睁开眼睛' },
+      { role: 'assistant', content: '我睁开眼睛。' }
+    ]
+    const messages = buildMessages(makeSave(), '起身', history)
+    expect(messages[messages.length - 1].content).not.toContain('【前情提要】')
   })
 
   test('无存档时也不崩溃，状态块为空', () => {
