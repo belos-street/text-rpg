@@ -45,3 +45,4 @@ next-env.d.ts
 
 # story content (user's own game-data, use game-data-example as template)
 /game-data/
+/vision-note/
